@@ -87,3 +87,16 @@ def test_benchmark_on_video(tracker, video, capsys):
                      "--home", "/nonexistent-gc-home"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["frames"] == 30 and out["tracking"]["n"] == 30
+
+
+def test_open_with_timeout_returns_none_when_open_hangs():
+    from gesturecraft_vision.camera import _open_with_timeout
+
+    assert _open_with_timeout(lambda: time.sleep(5), 0.2) is None
+    assert _open_with_timeout(lambda: 42, 1) == 42
+
+
+def test_missing_camera_fails_cleanly(capsys):
+    rc = cli.main(["check", "--camera", "7", "--no-preview", "--camera-timeout", "2", "--seconds", "1"])
+    assert rc == 2
+    assert "Could not open camera 7" in capsys.readouterr().err

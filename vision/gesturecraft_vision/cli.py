@@ -60,13 +60,16 @@ def _load_model(profile: Profile, settings: dict) -> GestureClassifier:
 def _tracker(args):
     from .tracker import HandTracker
 
-    return HandTracker(args.model, min_detection_confidence=args.min_detection)
+    print("Loading hand-tracking model...", file=sys.stderr, flush=True)
+    tracker = HandTracker(args.model, min_detection_confidence=args.min_detection)
+    print("Hand-tracking model ready.", file=sys.stderr, flush=True)
+    return tracker
 
 
 def _source(args):
     from .camera import FrameSource, parse_source
 
-    return FrameSource(parse_source(str(args.camera)), mirror=not args.no_mirror)
+    return FrameSource(parse_source(str(args.camera)), mirror=not args.no_mirror, timeout=args.camera_timeout)
 
 
 def _pipeline(args, clf: GestureClassifier, settings: dict):
@@ -469,6 +472,8 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--no-preview", action="store_true", help="no OpenCV window")
             sp.add_argument("--model", help="path to hand_landmarker.task (downloaded if omitted)")
             sp.add_argument("--min-detection", type=float, default=0.5)
+            sp.add_argument("--camera-timeout", type=float, default=10.0,
+                            help="seconds to wait for each camera backend to deliver a frame")
         if pipeline:
             sp.add_argument("--min-frames", type=int, default=4, help="frames a gesture must hold to switch")
             sp.add_argument("--min-confidence", type=float, default=0.6)
@@ -537,7 +542,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Optional[List[str]] = None) -> int:
     args = build_parser().parse_args(argv)
-    return args.func(args) or 0
+    try:
+        return args.func(args) or 0
+    except RuntimeError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":
