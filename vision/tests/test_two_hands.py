@@ -12,18 +12,27 @@ from gesturecraft_vision.temporal import GestureStabilizer, SwipeDetector
 from gesturecraft_vision.tracker import HandObservation
 
 
+# In a mirrored webcam image MediaPipe labels the user's right hand "Left" and
+# vice versa (measured on a real webcam; see hands.py).
 def right_hand(pose, rng, x=0.7):
-    return HandObservation(hand_landmarks(POSES[pose], rng, center=(x, 0.55)), "Right", 0.98)
+    return HandObservation(hand_landmarks(POSES[pose], rng, center=(x, 0.55)), "Left", 0.98)
 
 
 def left_hand(pose, rng, x=0.3):
     """A user's left hand in a mirrored image: the right-hand model mirrored, on the left of the screen."""
     lm = hand_landmarks(POSES[pose], rng, center=(1 - x, 0.55))
     lm[:, 0] = 1.0 - lm[:, 0]
-    return HandObservation(lm, "Left", 0.97)
+    return HandObservation(lm, "Right", 0.97)
 
 
 # ------------------------------------------------------------------ assigner
+def test_mirrored_webcam_labels_are_swapped(rng):
+    """Regression: on a real (mirrored) webcam, MediaPipe called the user's right hand 'Left'."""
+    a = HandAssigner()
+    assert a.label_side(HandObservation(np.zeros((21, 3), np.float32), "Left", 0.9)) == "right"
+    assert HandAssigner(mirrored=False).label_side(HandObservation(np.zeros((21, 3), np.float32), "Left", 0.9)) == "left"
+
+
 def test_assign_by_label(rng):
     l, r = left_hand("fist", rng), right_hand("point", rng)
     out = HandAssigner().assign([r, l])
@@ -32,7 +41,7 @@ def test_assign_by_label(rng):
 
 def test_same_label_falls_back_to_screen_position(rng):
     l, r = left_hand("fist", rng), right_hand("point", rng)
-    l.handedness = "Right"  # MediaPipe sometimes labels both hands the same
+    l.handedness = "Left"  # MediaPipe sometimes labels both hands the same
     out = HandAssigner().assign([l, r])
     assert out["left"] is l and out["right"] is r
 
@@ -49,7 +58,7 @@ def test_one_frame_label_flip_keeps_side(rng):
     a = HandAssigner()
     r = right_hand("open_palm", rng)
     assert a.assign([r])["right"] is r
-    flipped = HandObservation(r.landmarks + 0.005, "Left", 0.6)  # same place, wrong label
+    flipped = HandObservation(r.landmarks + 0.005, "Right", 0.6)  # same place, wrong label
     out = a.assign([flipped])
     assert out["right"] is flipped and out["left"] is None
 

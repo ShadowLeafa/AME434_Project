@@ -1,8 +1,11 @@
 """Which detected hand is the user's left and which is their right.
 
-MediaPipe's handedness label assumes a mirrored (selfie) image. The camera
-source mirrors frames by default, so the label is the user's real hand. With
-``--no-mirror`` the labels are swapped back here.
+MediaPipe's docs say its handedness label assumes a mirrored (selfie) image,
+but with the Tasks HandLandmarker on a real webcam (tested on Windows,
+2026-11) the label names the user's real hand only for an UN-mirrored image.
+The camera source mirrors frames by default, so the label is swapped here.
+``MEDIAPIPE_LABEL_ASSUMES_MIRROR`` records that finding in one place, and
+``--swap-hands`` remains as a per-setup override.
 
 MediaPipe sometimes gives both hands the same label, or flips one hand's
 label for a frame. This module fixes that with two rules:
@@ -25,6 +28,10 @@ from .tracker import HandObservation
 
 SIDES = ("left", "right")
 
+# False: MediaPipe's label is the user's real hand when the image is NOT mirrored.
+# Measured on a real webcam; flip this if a MediaPipe update changes it.
+MEDIAPIPE_LABEL_ASSUMES_MIRROR = False
+
 
 def _other(side: str) -> str:
     return "right" if side == "left" else "left"
@@ -40,7 +47,7 @@ class HandAssigner:
     def label_side(self, hand: HandObservation) -> str:
         """Side from MediaPipe's label, corrected for mirroring and the swap option."""
         side = "left" if hand.handedness.lower().startswith("left") else "right"
-        if not self.mirrored:
+        if self.mirrored != MEDIAPIPE_LABEL_ASSUMES_MIRROR:
             side = _other(side)
         if self.swap:
             side = _other(side)

@@ -117,8 +117,9 @@ recorded.
 
 ## Left / right hand
 
-MediaPipe labels each hand assuming a mirrored image; the camera feed is
-mirrored by default, so its labels are the user's real hands. On top of that:
+`hands.left` / `hands.right` are always the user's real hands. (MediaPipe's
+raw label, passed through as `hand.handedness`, is reversed on the mirrored
+feed, so do not use it to pick a side.) On top of MediaPipe's label:
 if both hands get the same label, they are assigned by screen position, and a
 hand that stays in place keeps its side even if its label flickers for a
 frame. Crossing the arms can still swap them. `gesturecraft-vision check`

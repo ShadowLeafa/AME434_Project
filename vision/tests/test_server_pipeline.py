@@ -51,7 +51,8 @@ def test_disconnected_client_is_dropped():
 
 
 def _hand(pose, rng):
-    return HandObservation(hand_landmarks(POSES[pose], rng), "Right", 0.99)
+    # MediaPipe labels the user's right hand "Left" in a mirrored image (see hands.py).
+    return HandObservation(hand_landmarks(POSES[pose], rng), "Left", 0.99)
 
 
 def test_pipeline_events_and_messages(samples):
@@ -68,7 +69,7 @@ def test_pipeline_events_and_messages(samples):
         msg = frame_message(res, i, 12.3)
         json.dumps(msg)  # must be serialisable
         if pose:
-            assert msg["hand"]["handedness"] == "Right"
+            assert msg["hand"]["side"] == "right" and msg["hand"]["handedness"] == "Left"
             assert len(msg["hand"]["offset"]) == 2
         else:
             assert msg["hand"] is None
