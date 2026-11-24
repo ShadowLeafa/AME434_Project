@@ -44,6 +44,15 @@ takes about a minute. Use `--gestures fist,wrist_tilt,neutral` to record
 other gestures, `--profile alice` to keep users separate, and `--replace` to
 start over. Profiles live in `~/.gesturecraft/<profile>/`.
 
+**Two hands.** Up to two hands are tracked. By default the **left hand
+controls the camera** (its palm offset is sent as `look`) and the **right
+hand makes gestures**; both hands are still classified, so two-hand combos
+are possible. Change with `--camera-hand right` or `--camera-hand none` (both
+hands do gestures), saved by `calibrate`. Use `--max-hands 1` for one-hand
+mode. During `neutral` calibration, rest both hands where you will hold them;
+each hand's rest spot becomes its centre for look control. Run `check` first:
+it draws **L / R** on your hands. If they are backwards, add `--swap-hands`.
+
 Always include `neutral` (a relaxed hand). It gives the classifier somewhere
 to put idle hands, which keeps false activations down.
 

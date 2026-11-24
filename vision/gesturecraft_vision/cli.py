@@ -33,7 +33,7 @@ from .server import DEFAULT_HOST, DEFAULT_PORT, PROTOCOL_VERSION
 DEFAULT_GESTURES = ["fist", "point", "open_palm", NEUTRAL_LABEL]
 
 WINDOW = "GestureCraft vision"
-GREEN, YELLOW, RED, WHITE = (80, 220, 80), (0, 220, 255), (60, 60, 255), (255, 255, 255)
+GREEN, YELLOW, RED, WHITE, BLUE = (80, 220, 80), (0, 220, 255), (60, 60, 255), (255, 255, 255), (255, 160, 60)
 
 
 # --------------------------------------------------------------------- helpers
@@ -61,7 +61,7 @@ def _tracker(args):
     from .tracker import HandTracker
 
     print("Loading hand-tracking model...", file=sys.stderr, flush=True)
-    tracker = HandTracker(args.model, min_detection_confidence=args.min_detection)
+    tracker = HandTracker(args.model, num_hands=args.max_hands, min_detection_confidence=args.min_detection)
     print("Hand-tracking model ready.", file=sys.stderr, flush=True)
     return tracker
 
@@ -70,6 +70,20 @@ def _source(args):
     from .camera import FrameSource, parse_source
 
     return FrameSource(parse_source(str(args.camera)), mirror=not args.no_mirror, timeout=args.camera_timeout)
+
+
+def _assigner(args):
+    from .hands import HandAssigner
+
+    return HandAssigner(mirrored=not args.no_mirror, swap=args.swap_hands)
+
+
+def _roles(args, settings: dict) -> dict:
+    from .pipeline import roles_for
+
+    if args.max_hands < 2:
+        return roles_for("none")  # one tracked hand: whichever hand it is does gestures
+    return roles_for(args.camera_hand or settings.get("camera_hand", "left"))
 
 
 def _pipeline(args, clf: GestureClassifier, settings: dict):
@@ -83,6 +97,9 @@ def _pipeline(args, clf: GestureClassifier, settings: dict):
         settings["neutral_palm"],
         settings["mirror_left"],
         settings["rotate"],
+        roles=_roles(args, settings),
+        neutral_palms={"left": settings.get("neutral_palm_left"), "right": settings.get("neutral_palm_right")},
+        assigner=_assigner(args),
     )
 
 
@@ -94,14 +111,36 @@ def _overlay(frame, res, extra: Optional[List[str]] = None) -> None:
     from .camera import put_text
     from .tracker import draw_hand
 
-    if res.hand is not None:
-        draw_hand(frame, res.hand, GREEN if res.gesture not in (NONE_LABEL, NEUTRAL_LABEL) else WHITE)
-    raw = res.prediction.label if res.prediction else NONE_LABEL
-    conf = res.prediction.confidence if res.prediction else 0.0
-    put_text(frame, f"{res.gesture}  ({res.held_ms / 1000:.1f}s)", 0, GREEN)
-    put_text(frame, f"raw: {raw} {conf:.2f}", 1, WHITE, 0.55)
+    row = 0
+    for side in ("left", "right"):
+        r = res.hands.get(side)
+        if r is None:
+            continue
+        name = f"{side.upper()} ({r.role})"
+        if r.hand is None:
+            put_text(frame, f"{name}: -", row, WHITE, 0.55)
+        else:
+            active = r.gesture not in (NONE_LABEL, NEUTRAL_LABEL)
+            draw_hand(frame, r.hand, GREEN if active else (BLUE if r.role == "camera" else WHITE))
+            _label_hand(frame, r.hand, side[0].upper())
+            raw = r.prediction.label if r.prediction else NONE_LABEL
+            text = f"{name}: {r.gesture} {r.held_ms / 1000:.1f}s  raw {raw}"
+            if r.role == "camera":
+                text += f"  look {r.offset[0]:+.2f},{r.offset[1]:+.2f}"
+            put_text(frame, text, row, GREEN if active else WHITE, 0.55)
+        row += 1
     for i, line in enumerate(extra or []):
-        put_text(frame, line, 2 + i, YELLOW, 0.6)
+        put_text(frame, line, row + i, YELLOW, 0.6)
+
+
+def _label_hand(frame, hand, text: str) -> None:
+    """Big L / R letter at the wrist, so the user can confirm left/right."""
+    import cv2
+
+    h, w = frame.shape[:2]
+    x, y = int(hand.landmarks[0, 0] * w), int(hand.landmarks[0, 1] * h)
+    cv2.putText(frame, text, (x - 12, y + 40), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (0, 0, 0), 6, cv2.LINE_AA)
+    cv2.putText(frame, text, (x - 12, y + 40), cv2.FONT_HERSHEY_SIMPLEX, 1.2, YELLOW, 2, cv2.LINE_AA)
 
 
 # -------------------------------------------------------------------- commands
@@ -109,16 +148,28 @@ def cmd_check(args) -> int:
     from .camera import brightness, put_text, show
 
     seen, frames, lum = 0, 0, []
+    side_frames = {"left": 0, "right": 0}
+    assigner = _assigner(args)
     t_start = time.time()
     with _tracker(args) as tracker, _source(args) as src:
-        print(f"Checking camera for {args.seconds:.0f}s. Hold your hand up in view...")
+        print(f"Checking camera for {args.seconds:.0f}s. Hold your hand(s) up in view...")
         for frame, t in src:
             hands = tracker.process(frame, t * 1000)
             frames += 1
             seen += bool(hands)
             lum.append(brightness(frame))
+            sides = assigner.assign(hands)
+            for side, h in sides.items():
+                side_frames[side] += h is not None
             if not args.no_preview:
-                put_text(frame, "Lighting check: hold your hand in view", 0, YELLOW)
+                from .tracker import draw_hand
+
+                for side, h in sides.items():
+                    if h is not None:
+                        draw_hand(frame, h)
+                        _label_hand(frame, h, side[0].upper())
+                put_text(frame, "Lighting check: hold your hand(s) in view", 0, YELLOW)
+                put_text(frame, "L/R should match your real left/right hand", 1, YELLOW, 0.55)
                 if show(WINDOW, frame) in (27, ord("q")):
                     break
             if time.time() - t_start > args.seconds:
@@ -128,6 +179,8 @@ def cmd_check(args) -> int:
         "fps": round(frames / elapsed, 1),
         "brightness": round(float(np.mean(lum)) if lum else 0.0, 1),
         "hand_detected": round(seen / frames, 3) if frames else 0.0,
+        "left_hand_seen": round(side_frames["left"] / frames, 3) if frames else 0.0,
+        "right_hand_seen": round(side_frames["right"] / frames, 3) if frames else 0.0,
         "warnings": [],
     }
     if result["brightness"] < 60:
@@ -140,31 +193,54 @@ def cmd_check(args) -> int:
         result["warnings"].append("Low frame rate. Close other camera apps or lower the resolution.")
     print(json.dumps(result, indent=2))
     print("OK: conditions look good." if not result["warnings"] else "Check the warnings above.")
+    print("If the L/R labels were on the wrong hands, add --swap-hands to every command.")
     return 0 if not result["warnings"] else 1
 
 
-def _record_gesture(tracker, src, gesture: str, n: int, interval: float, session: str, preview: bool):
-    """Prompt for one gesture, then capture ``n`` samples. Returns samples or None if aborted."""
+def _record_gesture(tracker, src, assigner, gesture: str, sides: List[str], n: int, interval: float,
+                    session: str, preview: bool):
+    """Prompt for one gesture, then capture ``n`` frames from the given hands.
+
+    Returns samples (one per recorded hand per frame), or None if aborted.
+    """
     from .camera import put_text, show
     from .tracker import draw_hand
 
-    print(f"\n== {gesture} ==  Show the gesture your own way. "
+    who = "both hands" if len(sides) == 2 else f"your {sides[0].upper()} hand"
+    if gesture == NEUTRAL_LABEL:
+        how = "Rest " + who + " where you will hold them while playing."
+    else:
+        how = f"Show it with {who}, your own way."
+    print(f"\n== {gesture} ==  {how} "
           + ("Press SPACE to start recording." if preview else "Recording starts in 3 s."))
     ready_until = None if preview else time.time() + 3.0
     samples: List[Sample] = []
+    frames = 0
     last = 0.0
+    assigner.reset()
     for frame, t in src:
-        hands = tracker.process(frame, t * 1000)
+        by_side = assigner.assign(tracker.process(frame, t * 1000))
+        wanted = {side: h for side, h in by_side.items() if h is not None and side in sides}
         recording = ready_until is not None and time.time() >= ready_until
-        if recording and hands and t - last >= interval:
-            samples.append(_sample(hands[0], gesture, session, t))
+        if recording and wanted and t - last >= interval:
+            for side, h in wanted.items():
+                sample = _sample(h, gesture, session, t)
+                # Store the resolved side as handedness so training mirrors the same
+                # hand the live pipeline mirrors; keep MediaPipe's own label too.
+                sample.meta.update(side=side, mediapipe_label=h.handedness)
+                sample.handedness = side.capitalize()
+                samples.append(sample)
+            frames += 1
             last = t
         if preview:
-            for h in hands:
-                draw_hand(frame, h, GREEN if recording else WHITE)
-            put_text(frame, f"Gesture: {gesture}", 0, GREEN)
+            for side, h in by_side.items():
+                if h is not None:
+                    used = side in sides
+                    draw_hand(frame, h, (GREEN if recording else WHITE) if used else (90, 90, 90))
+                    _label_hand(frame, h, side[0].upper())
+            put_text(frame, f"Gesture: {gesture}  ({who})", 0, GREEN)
             if recording:
-                put_text(frame, f"Recording {len(samples)}/{n}  (move your hand a little)", 1, RED)
+                put_text(frame, f"Recording {frames}/{n}  (move your hand a little)", 1, RED)
             else:
                 put_text(frame, "SPACE = start   S = skip   Q = quit", 1, YELLOW)
             key = show(WINDOW, frame)
@@ -174,26 +250,35 @@ def _record_gesture(tracker, src, gesture: str, n: int, interval: float, session
                 return []
             if key == ord(" ") and ready_until is None:
                 ready_until = time.time() + 0.5
-        if len(samples) >= n:
-            print(f"   recorded {n} samples")
+        if frames >= n:
+            print(f"   recorded {n} frames ({len(samples)} hand samples)")
             return samples
     return None
 
 
 def cmd_calibrate(args) -> int:
     from .evaluate import cross_validate
+    from .pipeline import GESTURES
+    from .tracker import HandObservation
 
     profile = _profile(args)
     settings = profile.load_settings()
+    if args.camera_hand:
+        settings["camera_hand"] = args.camera_hand
+    roles = _roles(args, settings)
+    gesture_sides = [s for s in ("left", "right") if roles[s] == GESTURES]
     gestures = [g.strip() for g in args.gestures.split(",") if g.strip()]
     if NONE_LABEL in gestures:
         raise SystemExit(f"'{NONE_LABEL}' is reserved")
     session = time.strftime("%Y%m%d-%H%M%S")
     started = time.time()
     new: List[Sample] = []
+    assigner = _assigner(args)
     with _tracker(args) as tracker, _source(args) as src:
         for g in gestures:
-            got = _record_gesture(tracker, src, g, args.samples, args.interval, session, not args.no_preview)
+            sides = ["left", "right"] if g == NEUTRAL_LABEL and args.max_hands > 1 else gesture_sides
+            got = _record_gesture(tracker, src, assigner, g, sides, args.samples, args.interval, session,
+                                  not args.no_preview)
             if got is None:
                 print("Calibration aborted; nothing saved.")
                 return 1
@@ -204,16 +289,24 @@ def cmd_calibrate(args) -> int:
     if args.replace and profile.samples_path.exists():
         profile.samples_path.unlink()
     append_samples(profile.samples_path, new)
-    # The resting hand position becomes the centre for palm-offset (look) control.
-    rest = [s for s in new if s.label == NEUTRAL_LABEL] or new
-    from .tracker import HandObservation
 
-    palms = [HandObservation(s.array, s.handedness, 1.0).palm_center for s in rest]
-    settings["neutral_palm"] = [round(float(v), 4) for v in np.mean(palms, axis=0)]
+    # Each hand's resting position becomes its centre for palm-offset (look) control.
+    rest = [s for s in new if s.label == NEUTRAL_LABEL] or new
+
+    def mean_palm(items):
+        palms = [HandObservation(s.array, s.handedness, 1.0).palm_center for s in items]
+        return [round(float(v), 4) for v in np.mean(palms, axis=0)] if palms else None
+
+    for side in ("left", "right"):
+        pos = mean_palm([s for s in rest if s.meta.get("side") == side])
+        if pos:
+            settings[f"neutral_palm_{side}"] = pos
+    settings["neutral_palm"] = mean_palm([s for s in rest if s.meta.get("side") in gesture_sides]) or mean_palm(rest)
     profile.save_settings(settings)
     clf = _train(profile, settings, args.k, args.reject)
     print(f"\nSaved {len(new)} samples to {profile.samples_path}")
     print(f"Model trained on {len(clf.labels)} gestures: {', '.join(clf.labels)} -> {profile.model_path}")
+    print(f"Hand roles: left = {roles['left']}, right = {roles['right']}")
     print(f"Calibration took {time.time() - started:.0f}s (target < 180s)")
     try:
         rep = cross_validate(load_samples(profile.samples_path), k=args.k, reject_factor=args.reject)
@@ -249,6 +342,8 @@ def cmd_run(args) -> int:
         "gestures": clf.labels,
         "non_action": [NONE_LABEL, NEUTRAL_LABEL],
         "swipe": not args.no_swipe,
+        "roles": pipe.roles,
+        "max_hands": args.max_hands,
     }
     seq = 0
     with _tracker(args) as tracker, _source(args) as src, GestureServer(args.host, args.port, hello) as server:
@@ -312,7 +407,10 @@ def cmd_test(args) -> int:
                         frame_true.append(target)
                         frame_pred.append(res.prediction.label if res.prediction else NONE_LABEL)
                         if res.hand is not None:
-                            recorded.append(_sample(res.hand, target, session, t))
+                            sample = _sample(res.hand, target, session, t)
+                            sample.meta.update(side=res.primary, mediapipe_label=res.hand.handedness)
+                            sample.handedness = res.primary.capitalize()
+                            recorded.append(sample)
                     if not args.no_preview:
                         text = "Relax your hand" if phase == "relax" else f"Show: {target.upper()}"
                         _overlay(frame, res, [f"Trial {i + 1}/{len(order)}", text])
@@ -472,6 +570,13 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--no-preview", action="store_true", help="no OpenCV window")
             sp.add_argument("--model", help="path to hand_landmarker.task (downloaded if omitted)")
             sp.add_argument("--min-detection", type=float, default=0.5)
+            sp.add_argument("--max-hands", type=int, default=2, choices=[1, 2],
+                            help="hands to track (1 = single-hand mode, any hand does gestures)")
+            sp.add_argument("--camera-hand", choices=["left", "right", "none"],
+                            help="hand used for looking around; the other does gestures. "
+                                 "'none' = both hands do gestures (default: saved setting, else left)")
+            sp.add_argument("--swap-hands", action="store_true",
+                            help="swap left/right if `check` shows them on the wrong hands")
             sp.add_argument("--camera-timeout", type=float, default=10.0,
                             help="seconds to wait for each camera backend to deliver a frame")
         if pipeline:
