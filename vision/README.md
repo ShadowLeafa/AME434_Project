@@ -38,11 +38,22 @@ gesturecraft-vision run                      # live recognition + socket stream,
 gesturecraft-vision listen --events          # in another terminal: see what the game receives
 ```
 
-Calibration shows one gesture at a time: make it your own way (partial fist
-is fine), press SPACE, and move your hand a little while it records. It
-takes about a minute. Use `--gestures fist,wrist_tilt,neutral` to record
-other gestures, `--profile alice` to keep users separate, and `--replace` to
-start over. Profiles live in `~/.gesturecraft/<profile>/`.
+Calibration runs **3 rounds**. Each round goes through every gesture and asks
+for your hand in a different place: middle of the screen, closer and turned
+slightly, then farther away and to the side. For each gesture, make it your
+own way (a partial fist is fine), press SPACE, and move your hand a little
+while it records **30 samples** (3 s). That is 90 samples per gesture from
+varied positions, in about 2 minutes. At the end it reports accuracy on
+each round using a model trained on the other rounds, which is a fair
+preview of live accuracy, and names any gesture below 90%.
+
+Options: `--rounds 5` / `--samples 40` for more data, `--rounds 1` for a
+quick setup, `--gestures fist,wrist_tilt,neutral` for other gestures,
+`--profile alice` to keep users separate, and `--replace` to start over.
+Without `--replace`, each run **adds** to your earlier recordings, so
+running calibrate again is the easy way to add more samples. Training keeps
+at most 400 samples per gesture (`--max-per-class`), thinned evenly across
+all recordings, so recognition stays fast. Profiles live in `~/.gesturecraft/<profile>/`.
 
 **Two hands.** Up to two hands are tracked. By default the **left hand
 controls the camera** (its palm offset is sent as `look`) and the **right

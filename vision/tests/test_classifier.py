@@ -9,6 +9,7 @@ from gesturecraft_vision.synthetic import hand_landmarks
 from .conftest import synthetic_samples
 
 
+
 def test_accuracy_on_unseen_synthetic_samples(samples):
     clf = GestureClassifier().fit(*to_xy(samples))
     X, y = to_xy(synthetic_samples(40, seed=7))
@@ -87,3 +88,28 @@ def test_near_duplicate_calibration_does_not_reject_everything():
     ]
     expected = [name for name in POSES for _ in range(10)]
     assert np.mean(np.array(preds) == np.array(expected)) >= 0.9
+
+
+def test_large_recordings_are_thinned_and_stay_fast():
+    import time as _time
+
+
+    X, y = to_xy(synthetic_samples(600, seed=3))  # 2400 samples
+    t0 = _time.perf_counter()
+    clf = GestureClassifier(max_per_class=300).fit(X, y)
+    fit_s = _time.perf_counter() - t0
+    assert len(clf._y) == 4 * 300 and clf.labels == sorted(set(y))
+    t0 = _time.perf_counter()
+    for row in X[:100]:
+        clf.predict(row)
+    per_ms = (_time.perf_counter() - t0) * 10
+    assert fit_s < 5 and per_ms < 10, (fit_s, per_ms)
+
+
+def test_thinning_keeps_samples_from_whole_recording():
+    X, y = to_xy(synthetic_samples(50, seed=4))
+    clf = GestureClassifier(max_per_class=10).fit(X, y)
+    first_fist = np.flatnonzero(y == "fist")
+    kept = [i for i in range(len(X)) if any(np.array_equal(X[i], r) for r in clf._X)]
+    kept_fist = [i for i in kept if y[i] == "fist"]
+    assert kept_fist[0] == first_fist[0] and kept_fist[-1] == first_fist[-1]

@@ -41,12 +41,12 @@ def _profile(args) -> Profile:
     return Profile(args.profile, Path(args.home) if args.home else None)
 
 
-def _train(profile: Profile, settings: dict, k: int, reject: float) -> GestureClassifier:
+def _train(profile: Profile, settings: dict, k: int, reject: float, max_per_class: int = 400) -> GestureClassifier:
     samples = load_samples(profile.samples_path)
     if not samples:
         raise SystemExit(f"No samples in {profile.samples_path}. Run `gesturecraft-vision calibrate` first.")
     X, y = to_xy(samples, settings["mirror_left"], settings["rotate"])
-    clf = GestureClassifier(k=k, reject_factor=reject).fit(X, y)
+    clf = GestureClassifier(k=k, reject_factor=reject, max_per_class=max_per_class).fit(X, y)
     clf.save(profile.model_path, extra={"profile": profile.name})
     return clf
 
@@ -197,8 +197,20 @@ def cmd_check(args) -> int:
     return 0 if not result["warnings"] else 1
 
 
+# Each calibration round asks for the hand in a different place, so the model
+# sees the gesture at several positions, distances and angles.
+ROUND_HINTS = [
+    "hand in the middle of the screen, at your normal distance",
+    "hand a little CLOSER to the camera and turned slightly",
+    "hand a little FARTHER away, off to the side",
+    "hand higher or lower than before, wrist tilted a bit",
+    "anywhere you like, moving slowly",
+]
+
+
 def _record_gesture(tracker, src, assigner, gesture: str, sides: List[str], n: int, interval: float,
-                    session: str, preview: bool):
+                    session: str, preview: bool, hint: str = "", progress: str = "",
+                    min_score: float = 0.5):
     """Prompt for one gesture, then capture ``n`` frames from the given hands.
 
     Returns samples (one per recorded hand per frame), or None if aborted.
@@ -211,7 +223,9 @@ def _record_gesture(tracker, src, assigner, gesture: str, sides: List[str], n: i
         how = "Rest " + who + " where you will hold them while playing."
     else:
         how = f"Show it with {who}, your own way."
-    print(f"\n== {gesture} ==  {how} "
+    if hint and gesture != NEUTRAL_LABEL:
+        how += f" Keep your {hint}."
+    print(f"\n== {progress}{gesture} ==  {how} "
           + ("Press SPACE to start recording." if preview else "Recording starts in 3 s."))
     ready_until = None if preview else time.time() + 3.0
     samples: List[Sample] = []
@@ -220,7 +234,8 @@ def _record_gesture(tracker, src, assigner, gesture: str, sides: List[str], n: i
     assigner.reset()
     for frame, t in src:
         by_side = assigner.assign(tracker.process(frame, t * 1000))
-        wanted = {side: h for side, h in by_side.items() if h is not None and side in sides}
+        wanted = {side: h for side, h in by_side.items()
+                  if h is not None and side in sides and h.score >= min_score}
         recording = ready_until is not None and time.time() >= ready_until
         if recording and wanted and t - last >= interval:
             for side, h in wanted.items():
@@ -238,7 +253,9 @@ def _record_gesture(tracker, src, assigner, gesture: str, sides: List[str], n: i
                     used = side in sides
                     draw_hand(frame, h, (GREEN if recording else WHITE) if used else (90, 90, 90))
                     _label_hand(frame, h, side[0].upper())
-            put_text(frame, f"Gesture: {gesture}  ({who})", 0, GREEN)
+            put_text(frame, f"{progress}{gesture}  ({who})", 0, GREEN)
+            if hint and gesture != NEUTRAL_LABEL:
+                put_text(frame, hint, 2, YELLOW, 0.55)
             if recording:
                 put_text(frame, f"Recording {frames}/{n}  (move your hand a little)", 1, RED)
             else:
@@ -270,19 +287,30 @@ def cmd_calibrate(args) -> int:
     gestures = [g.strip() for g in args.gestures.split(",") if g.strip()]
     if NONE_LABEL in gestures:
         raise SystemExit(f"'{NONE_LABEL}' is reserved")
-    session = time.strftime("%Y%m%d-%H%M%S")
+    stamp = time.strftime("%Y%m%d-%H%M%S")
     started = time.time()
     new: List[Sample] = []
     assigner = _assigner(args)
+    rounds = max(1, args.rounds)
+    print(f"Calibration: {rounds} round(s) x {len(gestures)} gestures x {args.samples} samples "
+          f"= {rounds * len(gestures) * args.samples} frames. Each round asks for a different hand position.")
     with _tracker(args) as tracker, _source(args) as src:
-        for g in gestures:
-            sides = ["left", "right"] if g == NEUTRAL_LABEL and args.max_hands > 1 else gesture_sides
-            got = _record_gesture(tracker, src, assigner, g, sides, args.samples, args.interval, session,
-                                  not args.no_preview)
-            if got is None:
-                print("Calibration aborted; nothing saved.")
-                return 1
-            new += got
+        for r in range(rounds):
+            hint = ROUND_HINTS[r % len(ROUND_HINTS)]
+            print(f"\n##### Round {r + 1}/{rounds}: {hint} #####")
+            # One "session" per round, so `evaluate --method session` can test each
+            # round against a model trained on the others.
+            session = f"{stamp}-r{r + 1}"
+            for g in gestures:
+                sides = ["left", "right"] if g == NEUTRAL_LABEL and args.max_hands > 1 else gesture_sides
+                got = _record_gesture(tracker, src, assigner, g, sides, args.samples, args.interval, session,
+                                      not args.no_preview, hint=hint, progress=f"Round {r + 1}/{rounds}: ")
+                if got is None:
+                    print("Calibration aborted; nothing saved.")
+                    return 1
+                for smp in got:
+                    smp.meta["round"] = r + 1
+                new += got
     if not new:
         print("No samples recorded.")
         return 1
@@ -303,28 +331,42 @@ def cmd_calibrate(args) -> int:
             settings[f"neutral_palm_{side}"] = pos
     settings["neutral_palm"] = mean_palm([s for s in rest if s.meta.get("side") in gesture_sides]) or mean_palm(rest)
     profile.save_settings(settings)
-    clf = _train(profile, settings, args.k, args.reject)
+    clf = _train(profile, settings, args.k, args.reject, args.max_per_class)
     print(f"\nSaved {len(new)} samples to {profile.samples_path}")
     print(f"Model trained on {len(clf.labels)} gestures: {', '.join(clf.labels)} -> {profile.model_path}")
     print(f"Hand roles: left = {roles['left']}, right = {roles['right']}")
     print(f"Calibration took {time.time() - started:.0f}s (target < 180s)")
-    try:
-        rep = cross_validate(load_samples(profile.samples_path), k=args.k, reject_factor=args.reject)
-        print(f"Cross-validated accuracy on recordings: {rep['accuracy']:.1%}")
-    except ValueError as e:
-        print(f"(skipped cross-validation: {e})")
+    _report_calibration_accuracy(new, args)
     return 0
 
 
-def cmd_train(args) -> int:
-    from .evaluate import cross_validate
+def _report_calibration_accuracy(new: List[Sample], args) -> None:
+    """Leave-one-round-out accuracy: honest, because rounds use different hand positions."""
+    from .evaluate import cross_session, cross_validate
 
+    try:
+        if len({s.session for s in new}) >= 2:
+            rep = cross_session(new, k=args.k, reject_factor=args.reject)
+            print(f"Accuracy on each round, trained on the other rounds: {rep['accuracy']:.1%}")
+            for name, acc in rep["per_class"].items():
+                print(f"   {name:<12} recall {acc['recall']:.0%}")
+            weak = [n for n, m in rep["per_class"].items() if m["recall"] < 0.9]
+            if weak:
+                print(f"Tip: {', '.join(weak)} below 90%. Make those gestures more distinct, or run "
+                      "calibrate again (without --replace) to add more samples.")
+        else:
+            rep = cross_validate(new, k=args.k, reject_factor=args.reject)
+            print(f"Cross-validated accuracy on recordings: {rep['accuracy']:.1%}")
+    except ValueError as e:
+        print(f"(skipped accuracy check: {e})")
+
+
+def cmd_train(args) -> int:
     profile = _profile(args)
     settings = profile.load_settings()
-    clf = _train(profile, settings, args.k, args.reject)
+    clf = _train(profile, settings, args.k, args.reject, args.max_per_class)
     print(f"Trained on {len(clf.labels)} gestures: {', '.join(clf.labels)} -> {profile.model_path}")
-    rep = cross_validate(load_samples(profile.samples_path), k=args.k, reject_factor=args.reject)
-    print(f"Cross-validated accuracy: {rep['accuracy']:.1%}")
+    _report_calibration_accuracy(load_samples(profile.samples_path), args)
     return 0
 
 
@@ -592,13 +634,18 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("calibrate", help="record gestures and train")
     common(sp)
     sp.add_argument("--gestures", default=",".join(DEFAULT_GESTURES))
-    sp.add_argument("--samples", type=int, default=20, help="samples per gesture")
-    sp.add_argument("--interval", type=float, default=0.15, help="seconds between samples")
+    sp.add_argument("--samples", type=int, default=30, help="samples per gesture per round")
+    sp.add_argument("--rounds", type=int, default=3,
+                    help="rounds, each at a different hand position/distance (default 3 -> 90 samples per gesture)")
+    sp.add_argument("--interval", type=float, default=0.1, help="seconds between samples")
+    sp.add_argument("--max-per-class", type=int, default=400,
+                    help="cap on stored samples per gesture used for training (keeps k-NN fast)")
     sp.add_argument("--replace", action="store_true", help="discard earlier recordings for this profile")
     sp.set_defaults(func=cmd_calibrate)
 
     sp = sub.add_parser("train", help="retrain from recorded samples")
     common(sp, camera=False)
+    sp.add_argument("--max-per-class", type=int, default=400)
     sp.set_defaults(func=cmd_train)
 
     sp = sub.add_parser("run", help="live recognition + socket stream")

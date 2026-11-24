@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence
 
 import numpy as np
+from sklearn.metrics.pairwise import euclidean_distances
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.preprocessing import StandardScaler
 
@@ -50,6 +51,10 @@ class GestureClassifier:
         from a class to its nearest other class. Calibration samples are often
         near-duplicates (the user holds still), which makes the spread tiny;
         without this floor almost every live frame would be rejected.
+    max_per_class:
+        Cap on stored samples per gesture. Larger recordings are thinned
+        evenly (keeping every round/position) so prediction stays well under
+        a millisecond per hand. ``0`` = no cap.
     """
 
     def __init__(
@@ -58,11 +63,13 @@ class GestureClassifier:
         reject_factor: float = 2.0,
         reject_percentile: float = 95.0,
         reject_margin: float = 0.6,
+        max_per_class: int = 400,
     ):
         self.k = k
         self.reject_factor = reject_factor
         self.reject_percentile = reject_percentile
         self.reject_margin = reject_margin
+        self.max_per_class = max_per_class
         self._scaler: Optional[StandardScaler] = None
         self._knn: Optional[KNeighborsClassifier] = None
         self._X: Optional[np.ndarray] = None
@@ -91,11 +98,22 @@ class GestureClassifier:
         if NONE_LABEL in labels:
             raise ValueError(f"'{NONE_LABEL}' is reserved; use '{NEUTRAL_LABEL}' for a rest pose")
 
+        if self.max_per_class and counts.max() > self.max_per_class:
+            keep = []
+            for label in labels:
+                idx = np.flatnonzero(y == label)
+                if len(idx) > self.max_per_class:
+                    idx = idx[np.linspace(0, len(idx) - 1, self.max_per_class).round().astype(int)]
+                keep.append(idx)
+            keep = np.sort(np.concatenate(keep))
+            X, y = X[keep], y[keep]
+            labels, counts = np.unique(y, return_counts=True)
+
         self._X, self._y = X, y
         self._scaler = StandardScaler().fit(X)
         Xs = self._scaler.transform(X)
         k = max(1, min(self.k, int(counts.min())))
-        self._knn = KNeighborsClassifier(n_neighbors=k, weights="distance").fit(Xs, y)
+        self._knn = KNeighborsClassifier(n_neighbors=k, weights="distance", algorithm="brute").fit(Xs, y)
         self._k_eff = k
         self._class_pts = {str(c): Xs[y == c] for c in labels}
         self.thresholds = self._fit_thresholds(Xs, y)
@@ -109,7 +127,7 @@ class GestureClassifier:
         and separation is the median distance to the nearest other-class sample.
         """
         thresholds = {}
-        d_all = np.linalg.norm(Xs[:, None, :] - Xs[None, :, :], axis=-1)
+        d_all = euclidean_distances(Xs)  # N x N, without an N x N x D temporary
         for label in np.unique(y):
             mask = y == label
             d = d_all[np.ix_(mask, mask)].copy()
@@ -169,6 +187,7 @@ class GestureClassifier:
             "reject_factor": self.reject_factor,
             "reject_percentile": self.reject_percentile,
             "reject_margin": self.reject_margin,
+            "max_per_class": self.max_per_class,
             "extra": extra or {},
         }
         path = Path(path)
@@ -185,6 +204,7 @@ class GestureClassifier:
                 reject_factor=meta["reject_factor"],
                 reject_percentile=meta["reject_percentile"],
                 reject_margin=meta.get("reject_margin", 0.6),
+                max_per_class=meta.get("max_per_class", 400),
             )
             clf.meta = meta
             return clf.fit(data["X"], data["y"].tolist())
