@@ -7,3 +7,13 @@ venv/
 build/
 dist/
 *.task
+
+# Gradle / Fabric mod
+.gradle/
+mod/build/
+mod/core/build/
+mod/run/
+mod/remappedSrc/
+.idea/
+*.iml
+out/
