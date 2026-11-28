@@ -1,0 +1,60 @@
+# Status stream (mod → overlay)
+
+The mod publishes what it is doing so the overlay / settings UI, a logger or
+the user study tools can show "the current context and what each gesture will
+do right now" without being inside Minecraft.
+
+- TCP **127.0.0.1:4766**, newline-delimited JSON, mod → client only
+  (`settings.json` → `status.port`, `status.enabled`).
+- Any number of clients. A client that stops reading is dropped. Reconnect
+  if the socket closes. Ignore unknown types and fields.
+- Quick look: `gesturecraft-vision listen --port 4766`.
+
+## `hello` (on connect)
+
+```json
+{"type":"hello","v":1,"source":"gesturecraft-mod",
+ "contexts":["default","looking_at_block","looking_at_mob","food_and_hungry","in_water","inventory_open","menu"],
+ "actions":{"mine":"hold attack: break blocks","attack":"one attack / swing", "...": "..."}}
+```
+
+## `status` (when anything changes, and every 0.5 s)
+
+```json
+{"type":"status","v":1,"enabled":true,"vision":true,
+ "context":"looking_at_block","locked":null,"pending_confirm":null,"active":["mine"],
+ "mapping":{"fist":"mine","point":"place","open_palm":"jump","swipe_right":"hotbar_next","swipe_left":"hotbar_prev"},
+ "camera_hand":{"fist":"walk_forward","point":"open_inventory"},
+ "game":{"in_game":true,"screen":"none","target":"block","target_id":"minecraft:stone","entity":null,
+         "held_item":"minecraft:iron_pickaxe","food_level":20,"in_water":false,"has_shield":false},
+ "t":1764288000.512}
+```
+
+| field | meaning |
+|---|---|
+| `enabled` | false while paused with F8 |
+| `vision` | connected to the vision process |
+| `context` | context gestures currently follow (see RULES.md) |
+| `locked` | context locked with the stop palm, or null |
+| `pending_confirm` | action waiting for a confirm hold, or null |
+| `active` | held, continuous and toggled-on actions |
+| `mapping` | what each gesture does in `context` right now |
+| `game.entity` | `hostile`, `passive`, `protected` or `other` when `target` is `entity` |
+
+## `action` (every time the resolver does something)
+
+```json
+{"type":"action","t":1764288000.533,"phase":"start","action":"mine","context":"looking_at_block",
+ "gesture":"fist","hand":"right","latency_ms":41.7,"detail":null}
+```
+
+`phase` is one of `tap`, `start`, `end`, `toggle_on`, `toggle_off`,
+`confirm_pending`, `confirm_cancelled`, `lock`, `unlock`, `release_all`,
+`blocked`. `detail` explains `release_all` ("screen opened", "vision
+disconnected"...), `blocked` and confirms.
+
+`latency_ms` is the time from the camera capturing the frame that triggered
+the action (the vision event's `t`) to the mod pressing the key, which is the
+deck's **gesture → in-game action < 150 ms** measurement. Both processes run on
+the same computer, so their clocks agree. Log these lines during the user
+study to report it.
