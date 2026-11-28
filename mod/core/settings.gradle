@@ -1,0 +1,5 @@
+// Standalone build for the Minecraft-free core (resolver, protocol, rules).
+// Lets you run the unit tests and the dry run without downloading Minecraft:
+//   ../gradlew -p core test
+//   ../gradlew -p core run --args="--state block"
+rootProject.name = 'gesturecraft-core'

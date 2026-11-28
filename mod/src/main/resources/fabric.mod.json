@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "gesturecraft",
+  "version": "${version}",
+  "name": "GestureCraft",
+  "description": "Camera-based gesture control. Receives gestures from the GestureCraft vision app and turns them into actions that adapt to what you are doing in the game.",
+  "authors": ["GestureCraft team (AME434)"],
+  "contact": {
+    "sources": "https://github.com/ShadowLeafa/AME434_Project"
+  },
+  "environment": "client",
+  "entrypoints": {
+    "client": ["gesturecraft.mc.GestureCraftClient"]
+  },
+  "mixins": ["gesturecraft.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.15.0",
+    "minecraft": "~1.21.1",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}
