@@ -1,6 +1,7 @@
 package gesturecraft.mc;
 
 import gesturecraft.core.resolve.ActionSink;
+import gesturecraft.core.resolve.KeyPulses;
 import gesturecraft.core.resolve.Resolver;
 import gesturecraft.core.rules.Key;
 import gesturecraft.mc.mixin.HandledScreenAccessor;
@@ -17,10 +18,7 @@ import net.minecraft.screen.slot.Slot;
 import net.minecraft.screen.slot.SlotActionType;
 import org.lwjgl.glfw.GLFW;
 
-import java.util.EnumMap;
 import java.util.EnumSet;
-import java.util.Iterator;
-import java.util.Map;
 import java.util.Set;
 
 /**
@@ -32,7 +30,7 @@ final class MinecraftActions implements ActionSink {
 
     private final int tapTicks;
     private final Set<Key> held = EnumSet.noneOf(Key.class);
-    private final Map<Key, Integer> pulses = new EnumMap<>(Key.class);
+    private final KeyPulses pulses = new KeyPulses();
     private boolean warnedQuickMove;
     private boolean warnedMouse;
     /** Own cursor position (GUI units), used only if the mouse invoker mixin is unavailable. */
@@ -73,7 +71,7 @@ final class MinecraftActions implements ActionSink {
     public void press(Key key) {
         KeyBinding kb = binding(key);
         held.add(key);
-        pulses.remove(key);
+        pulses.cancel(key);
         kb.setPressed(true);
         pressEvent(kb);
     }
@@ -95,7 +93,7 @@ final class MinecraftActions implements ActionSink {
         kb.setPressed(true);
         pressEvent(kb);
         if (!held.contains(key)) {
-            pulses.put(key, tapTicks);
+            pulses.start(key, tapTicks);
         }
     }
 
@@ -162,16 +160,9 @@ final class MinecraftActions implements ActionSink {
     // ------------------------------------------------------------ per tick / per frame
     /** Start of every client tick: end key taps, keep held keys down. */
     void tick(Resolver resolver) {
-        for (Iterator<Map.Entry<Key, Integer>> it = pulses.entrySet().iterator(); it.hasNext(); ) {
-            Map.Entry<Key, Integer> e = it.next();
-            int left = e.getValue() - 1;
-            if (left <= 0) {
-                it.remove();
-                if (!held.contains(e.getKey())) {
-                    binding(e.getKey()).setPressed(false);
-                }
-            } else {
-                e.setValue(left);
+        for (Key k : pulses.tick()) {
+            if (!held.contains(k)) {
+                binding(k).setPressed(false);
             }
         }
         // Minecraft un-presses keys on some window events; keep ours down while playing.
@@ -191,7 +182,7 @@ final class MinecraftActions implements ActionSink {
             binding(k).setPressed(false);
         }
         held.clear();
-        for (Key k : pulses.keySet()) {
+        for (Key k : pulses.keys()) {
             binding(k).setPressed(false);
         }
         pulses.clear();
