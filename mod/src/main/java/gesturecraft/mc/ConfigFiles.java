@@ -1,0 +1,60 @@
+package gesturecraft.mc;
+
+import gesturecraft.core.config.Settings;
+import gesturecraft.core.rules.RuleLoader;
+import gesturecraft.core.rules.RuleTable;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+/**
+ * {@code .minecraft/config/gesturecraft/settings.json} and {@code rules.json}. Written with the
+ * defaults on first start so users and caregivers have a file to edit.
+ */
+final class ConfigFiles {
+
+    private final Path dir;
+
+    ConfigFiles(Path dir) {
+        this.dir = dir;
+    }
+
+    Path rulesPath() {
+        return dir.resolve("rules.json");
+    }
+
+    Path settingsPath() {
+        return dir.resolve("settings.json");
+    }
+
+    Settings loadSettings() {
+        String json = readOrCreate(settingsPath(), new Settings().toJson());
+        return json == null ? new Settings() : Settings.parse(json);
+    }
+
+    RuleTable loadRules() {
+        String json = readOrCreate(rulesPath(), RuleLoader.defaultJson());
+        RuleTable t = json == null ? RuleLoader.defaults() : RuleLoader.parse(json);
+        for (String w : t.warnings()) {
+            GestureCraftClient.LOG.warn("rules.json: {}", w);
+        }
+        return t;
+    }
+
+    private String readOrCreate(Path p, String defaults) {
+        try {
+            if (!Files.exists(p)) {
+                Files.createDirectories(p.getParent());
+                Files.writeString(p, defaults, StandardCharsets.UTF_8);
+                GestureCraftClient.LOG.info("Wrote default {}", p);
+                return defaults;
+            }
+            return Files.readString(p, StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            GestureCraftClient.LOG.error("Could not read {}: {}", p, e.toString());
+            return null;
+        }
+    }
+}

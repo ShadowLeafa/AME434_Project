@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  mod:
+    name: Fabric mod (build + resolver tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build mod and run tests
+        working-directory: mod
+        run: ./gradlew build --stacktrace
+      - name: Check mixin targets were found in Minecraft
+        working-directory: mod
+        run: |
+          jar=$(ls build/libs/gesturecraft-*.jar | grep -v sources)
+          refmap=$(unzip -Z1 "$jar" | grep 'refmap.json$')
+          unzip -p "$jar" "$refmap" | tee refmap.json
+          for target in focusedSlot onCursorPos onMouseButton; do
+            grep -q "\"$target\"" refmap.json || { echo "::error::mixin target $target not mapped"; exit 1; }
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gesturecraft-mod
+          path: mod/build/libs/gesturecraft-*.jar
+          if-no-files-found: error
+
+  vision:
+    name: Vision module tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: System libraries for MediaPipe
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libgles2
+      - name: Install
+        working-directory: vision
+        run: pip install -e ".[test]"
+      - name: Test
+        working-directory: vision
+        run: pytest -q

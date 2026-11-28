@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "_help": "GestureCraft rule table. See mod/docs/RULES.md. Gameplay contexts inherit gestures they don't list from 'default'. Use \"none\" to switch a gesture off. Press F9 in game to reload.",
+
+  "context_priority": ["looking_at_mob", "food_and_hungry", "looking_at_block", "in_water", "default"],
+
+  "contexts": {
+    "default": {
+      "fist": "attack",
+      "point": "place",
+      "open_palm": "jump",
+      "swipe_right": "hotbar_next",
+      "swipe_left": "hotbar_prev"
+    },
+    "looking_at_block": {
+      "fist": "mine",
+      "point": "place",
+      "open_palm": "jump"
+    },
+    "looking_at_mob": {
+      "fist": "attack",
+      "point": "none",
+      "open_palm": "shield_or_back_off"
+    },
+    "food_and_hungry": {
+      "fist": "eat",
+      "point": "none",
+      "open_palm": "jump"
+    },
+    "in_water": {
+      "fist": "swim_down",
+      "point": "none",
+      "open_palm": "swim_up"
+    },
+    "inventory_open": {
+      "fist": "inventory_click",
+      "point": "move_cursor",
+      "open_palm": "close_inventory",
+      "swipe_right": "quick_move",
+      "swipe_left": "inventory_right_click"
+    }
+  },
+
+  "camera_hand": {
+    "fist": "walk_forward",
+    "point": "open_inventory"
+  },
+
+  "modes": {
+    "mine": "hold",
+    "walk_forward": "toggle"
+  },
+
+  "confirm_ms": {
+    "drop_item": 800
+  },
+
+  "safety": {
+    "confirm_attack_protected_ms": 800,
+    "context_stable_ms": 150
+  },
+
+  "lock": {
+    "gesture": "open_palm",
+    "hold_ms": 1000
+  }
+}

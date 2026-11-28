@@ -10,6 +10,7 @@ Commands
   evaluate    offline accuracy from recorded samples (k-fold / cross-session / holdout)
   benchmark   per-frame latency of hand tracking + classification
   listen      print the socket stream (debug client for the game side)
+  simulate    fake gesture stream from typed commands (test the mod without a webcam)
 """
 
 from __future__ import annotations
@@ -580,6 +581,12 @@ def cmd_benchmark(args) -> int:
     return 0
 
 
+def cmd_simulate(args) -> int:
+    from .simulate import run
+
+    return run(args)
+
+
 def cmd_listen(args) -> int:
     with socket.create_connection((args.host, args.port)) as s, s.makefile("r", encoding="utf-8") as fh:
         print(f"Connected to {args.host}:{args.port}")
@@ -689,6 +696,16 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--port", type=int, default=DEFAULT_PORT)
     sp.add_argument("--events", action="store_true", help="only events, not per-frame messages")
     sp.set_defaults(func=cmd_listen)
+
+    sp = sub.add_parser("simulate", help="fake gesture stream from typed commands (no webcam)")
+    sp.add_argument("--host", default=DEFAULT_HOST)
+    sp.add_argument("--port", type=int, default=DEFAULT_PORT)
+    sp.add_argument("--camera-hand", choices=["left", "right", "none"], default="left")
+    sp.add_argument("--gestures", default=",".join(DEFAULT_GESTURES), help="labels announced in hello")
+    sp.add_argument("--script", help="run commands from this file instead of the keyboard")
+    sp.add_argument("--wait-client", action="store_true", help="wait for a client before running the script")
+    sp.add_argument("--echo", action="store_true", help="print script lines as they run")
+    sp.set_defaults(func=cmd_simulate)
     return p
 
 
