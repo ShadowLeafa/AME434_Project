@@ -18,6 +18,15 @@ jobs:
       - name: Build mod and run tests
         working-directory: mod
         run: ./gradlew build --stacktrace
+      - name: Check mixin targets were found in Minecraft
+        working-directory: mod
+        run: |
+          jar=$(ls build/libs/gesturecraft-*.jar | grep -v sources)
+          refmap=$(unzip -Z1 "$jar" | grep 'refmap.json$')
+          unzip -p "$jar" "$refmap" | tee refmap.json
+          for target in focusedSlot onCursorPos onMouseButton; do
+            grep -q "\"$target\"" refmap.json || { echo "::error::mixin target $target not mapped"; exit 1; }
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: gesturecraft-mod
