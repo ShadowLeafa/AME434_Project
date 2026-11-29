@@ -1,9 +1,12 @@
 """Gesture accuracy testing: offline cross-validation and report writing.
 
-Targets from the proposal (slide 10):
-  * >= 90% gesture accuracy
-  * < 1 false activation per 5 minutes idle
-  * < 150 ms gesture -> in-game action (this module measures the vision share)
+Targets from the evaluation table:
+  * gesture accuracy: 70% or higher
+  * input latency (gesture -> game input): 300 ms or less
+  * false activations: 5 or fewer per minute
+  * (user study task success, 4/6 actions, is measured in the user study)
+
+``gesturecraft-vision testmode`` measures the first three in one run; see testmode.py.
 """
 
 from __future__ import annotations
@@ -20,9 +23,9 @@ from sklearn.model_selection import StratifiedKFold
 from .classifier import NONE_LABEL, GestureClassifier
 from .dataset import Sample, to_xy
 
-ACCURACY_TARGET = 0.90
-FALSE_ACTIVATIONS_PER_5MIN_TARGET = 1.0
-LATENCY_TARGET_MS = 150.0
+ACCURACY_TARGET = 0.70
+FALSE_ACTIVATIONS_PER_MIN_TARGET = 5.0
+LATENCY_TARGET_MS = 300.0
 
 
 def score(y_true: Sequence[str], y_pred: Sequence[str]) -> Dict:
@@ -144,12 +147,13 @@ def latency_summary(samples_ms: Sequence[float]) -> Dict:
 
 
 def false_activation_rate(activations: int, duration_s: float) -> Dict:
-    per5 = activations / (duration_s / 300.0) if duration_s > 0 else float("nan")
+    per_min = activations / (duration_s / 60.0) if duration_s > 0 else float("nan")
     return {
         "activations": activations,
         "duration_s": round(duration_s, 1),
-        "per_5_min": round(per5, 3),
-        "meets_target": per5 < FALSE_ACTIVATIONS_PER_5MIN_TARGET,
+        "per_min": round(per_min, 3),
+        "per_5_min": round(per_min * 5, 3),
+        "meets_target": per_min <= FALSE_ACTIVATIONS_PER_MIN_TARGET,
     }
 
 

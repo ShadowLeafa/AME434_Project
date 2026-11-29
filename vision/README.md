@@ -70,16 +70,74 @@ to put idle hands, which keeps false activations down.
 Recalibrate if you change camera or resolution: landmark coordinates depend on
 the image's aspect ratio.
 
-## Accuracy testing
+## Testing mode (fills in the evaluation table)
 
-Targets from the proposal: **≥ 90 % gesture accuracy**, **< 1 false
-activation per 5 min idle**, **< 150 ms** gesture → action (vision is one part
-of that budget).
+| Metric | Target |
+|---|---|
+| Gesture accuracy (%) | 70 or higher |
+| Input latency (ms) | 300 or less |
+| False activations (per min) | 5 or less |
+| User study task success | 4/6 actions completed (user study, not this tool) |
+
+`gesturecraft-vision testmode` measures the first three in one run, with
+the real game in the loop:
+
+1. Start Minecraft with the mod, open a test world (creative, flat) and
+   stand looking at a block. Do **not** start `gesturecraft-vision run`:
+   testing mode streams the gestures to the mod itself.
+2. `gesturecraft-vision testmode` (add `--swipes` to test thumb swipes too).
+   The preview shows whether the game is connected and what each gesture
+   does right now. Press SPACE, then click back into Minecraft during the
+   3 s countdown.
+3. Make each gesture shown on the preview (5 times each, random order). The
+   mod really presses the keys, so you will mine, place and jump.
+4. The last 60 s are the idle part: keep playing (look around, rest, talk)
+   **without** gestures. Anything that still fires is a false activation.
+
+About 2 minutes for 3 gestures. At the end it prints the table with the
+Result column filled in, and writes to `~/.gesturecraft/<profile>/reports/`:
+
+| file | contents |
+|---|---|
+| `<time>-testmode.md` | results table, accuracy per gesture, confusion matrix, latency breakdown |
+| `<time>-testmode-trials.csv` | one row per trial: prompted, recognized, correct, latencies, game action and context |
+| `<time>-testmode-idle.csv` | every activation in the idle part (vision events and game actions) |
+| `<time>-testmode.json` | everything above, for analysis |
+
+How it measures:
+
+- **Accuracy**: a trial is correct when the most common debounced gesture
+  in its 1 s scoring window (after 1.5 s to form the gesture) is the one
+  prompted. A missed or unrecognized gesture counts as wrong.
+- **Input latency**: from the *onset* (the first camera frame after the
+  prompt in which the classifier already sees the prompted gesture) to the
+  mod pressing the key, read from the mod's status stream on port 4766
+  (`mod/docs/STATUS.md`). It includes debouncing, tracking, classification,
+  the socket and waiting for the next game tick. The table reports the mean;
+  the report also has median, p95, the vision share and the mod's own
+  figure. It does not include the hand's movement or the camera's own
+  buffering before OpenCV gets the frame (often 30 to 60 ms).
+- **False activations per minute**: gesture actions the game performed
+  during the idle part, divided by its length in minutes.
+
+If the game is not connected, the run still works but latency stops at the
+vision process and false activations are counted from vision events; the
+table says so. Without Minecraft you can put the resolver in the loop with
+the dry run, which publishes the same status stream:
+`cd mod && gradlew -p core run --args="--state block"`.
+
+Useful options: `--repeats 10`, `--gestures fist,point`, `--idle-seconds 300`
+(0 skips it), `--min-frames 3` to try a shorter debounce, `--no-preview`
+(prompts in the terminal), `--profile alice` for each study participant.
+Check that `game_context` in the trials CSV is the context you meant to
+test; `menu` means Minecraft was paused or not focused.
+
+## Other accuracy tools
 
 | command | what it measures |
 |---|---|
 | `gesturecraft-vision test --repeats 5` | Guided live test. Prompts each gesture in random order, scores the debounced gesture in a 1 s window. Reports trial and frame accuracy, confusion matrix, processing latency, time-to-recognize. Also saves the labelled frames for holdout tests. |
-| `gesturecraft-vision idle-test --minutes 5` | Run while *not* gesturing (talking, resting, typing). Counts gesture starts and swipes, reports per-5-minute rate. |
+| `gesturecraft-vision idle-test --minutes 5` | Run while *not* gesturing (talking, resting, typing). Counts gesture starts and swipes, reports the rate per minute. Vision only, no game. |
 | `gesturecraft-vision evaluate` | Offline k-fold cross-validation on the calibration recordings (optimistic; frames are near-duplicates). |
 | `gesturecraft-vision evaluate --method session` | Leave-one-session-out across several calibration sessions (e.g. different days or lighting). Closer to real use. |
 | `gesturecraft-vision evaluate --method holdout --test ~/.gesturecraft/default/reports/test-*.jsonl` | Train on calibration, test on frames recorded during a live test. |
@@ -106,5 +164,5 @@ real model on a generated video and is skipped if the model cannot load.
 
 - Walking by leaning forward needs body pose tracking. Not implemented.
 - Stretch goals (screen vision, voice backup) are not started.
-- No real-user accuracy numbers yet: run `calibrate`, `test` and `idle-test`
-  with real users to fill in the evaluation.
+- No real-user accuracy numbers yet: run `calibrate` then `testmode` with
+  real users to fill in the evaluation.
