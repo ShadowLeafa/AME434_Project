@@ -147,6 +147,22 @@ cd mod && gradlew -p core test                 # or `gradlew build` for the full
 
 `simulate` works with the real game too: run it instead of `gesturecraft-vision run`.
 
+## Measuring accuracy and latency (testing mode)
+
+With Minecraft running and the player looking at a block, run this instead
+of `gesturecraft-vision run`:
+
+```bash
+gesturecraft-vision testmode
+```
+
+It prompts each gesture 5 times, then asks for 60 s without gestures, and
+fills in the evaluation table: gesture accuracy (target ≥ 70 %), input
+latency from gesture to key press in the game (≤ 300 ms) and false
+activations per minute (≤ 5). Results go to
+`~/.gesturecraft/<profile>/reports/` as Markdown, CSV and JSON. Details in
+[vision/README.md](vision/README.md#testing-mode-fills-in-the-evaluation-table).
+
 ## Troubleshooting
 
 | problem | fix |

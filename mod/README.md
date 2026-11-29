@@ -108,6 +108,9 @@ gesturecraft-vision simulate                    # terminal 1: type fist, point, 
 
 Dry-run states: `none`, `block`, `mob`, `villager`, `food`, `water`,
 `inventory`, `menu`. `--rules path/to/rules.json` tests an edited rule file.
+The dry run also publishes the status stream on port 4766 like the mod
+(`--status-port 0` to turn it off), so `gesturecraft-vision testmode` can
+measure gesture-to-resolver latency without Minecraft.
 `gesturecraft-vision simulate` also works with the real game (`runClient`).
 
 ## For the overlay / settings UI

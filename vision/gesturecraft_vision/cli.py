@@ -7,6 +7,7 @@ Commands
   run         live recognition; streams gestures to the game on a local socket
   test        guided live accuracy test (prompts gestures, scores them)
   idle-test   counts false activations while you are not gesturing
+  testmode    testing mode: accuracy, gesture -> game latency and false activations in one run
   evaluate    offline accuracy from recorded samples (k-fold / cross-session / holdout)
   benchmark   per-frame latency of hand tracking + classification
   listen      print the socket stream (debug client for the game side)
@@ -520,6 +521,129 @@ def cmd_idle_test(args) -> int:
     return 0
 
 
+def cmd_testmode(args) -> int:
+    """Testing mode: accuracy, gesture -> game latency and false activations in one run.
+
+    Streams gestures to the game like ``run`` (so the mod acts on them) and
+    reads the mod's status stream to time each key press. See testmode.py.
+    """
+    from .camera import show
+    from .pipeline import event_messages, frame_message
+    from .server import GestureServer
+    from .testmode import ModStatusListener, TestMode, make_plan, summarize, to_markdown, write_outputs
+
+    profile = _profile(args)
+    settings = profile.load_settings()
+    clf = _load_model(profile, settings)
+    gestures = [g.strip() for g in (args.gestures.split(",") if args.gestures else clf.labels) if g.strip()]
+    unknown = [g for g in gestures if g not in clf.labels and g not in ("swipe_left", "swipe_right")]
+    if unknown:
+        raise SystemExit(f"Not in this profile's model: {', '.join(unknown)} (trained: {', '.join(clf.labels)})")
+    if args.swipes and not args.no_swipe:
+        gestures += [s for s in ("swipe_left", "swipe_right") if s not in gestures]
+    plan = make_plan(gestures, args.repeats, args.seed)
+    pipe = _pipeline(args, clf, settings)
+    tm = TestMode(plan, args.relax, args.settle, args.window, args.idle_seconds, lead_in=args.lead_in)
+    hello = {"profile": profile.name, "gestures": clf.labels, "non_action": [NONE_LABEL, NEUTRAL_LABEL],
+             "swipe": not args.no_swipe, "roles": pipe.roles, "max_hands": args.max_hands}
+    preview = not args.no_preview
+    processing: List[float] = []
+    seq = 0
+    last_phase = None
+
+    listener = ModStatusListener(args.host, args.status_port) if not args.no_game else None
+    with _tracker(args) as tracker, _source(args) as src, GestureServer(args.host, args.port, hello) as server:
+        if listener:
+            listener.start()
+        print(f"Testing mode: {len(plan)} trials ({', '.join(sorted(set(plan)))}) x{args.repeats}"
+              + (f", then {args.idle_seconds:.0f} s idle." if args.idle_seconds > 0 else "."))
+        print(f"Streaming gestures on tcp://{args.host}:{server.port}; reading the mod on port {args.status_port}.")
+        started = None
+        last_t = time.time()
+        wait_until = time.time() + args.wait_game
+        try:
+            for frame, t in src:
+                last_t = t
+                t0 = time.perf_counter()
+                res = pipe.step(tracker.process(frame, t * 1000), t)
+                proc_ms = (time.perf_counter() - t0) * 1000
+                for ev in event_messages(res, seq):
+                    server.send(ev)
+                sent_t = time.time()
+                server.send(frame_message(res, seq, proc_ms))
+                seq += 1
+                game_line = listener.describe() if listener else "Game: not used (--no-game)"
+
+                if started is None:
+                    # Waiting room: let the mod connect and the player get in position.
+                    ready = listener is None or listener.game_ready
+                    lines = [game_line,
+                             "Stand looking at a block in a test world.",
+                             ("SPACE = start" if preview else "Starting...") + ("" if ready else "  (waiting for the game)")]
+                    go = (not preview) and (ready or time.time() >= wait_until)
+                    if preview:
+                        _overlay(frame, res, lines)
+                        key = show(WINDOW, frame)
+                        if key in (27, ord("q")):
+                            break
+                        go = key == ord(" ")
+                    if go:
+                        started = time.time()
+                        print(game_line)
+                        if listener and not listener.game_ready:
+                            print("Warning: the game is not connected, so latency is measured up to the vision "
+                                  "process only and false activations come from vision events.")
+                    continue
+
+                processing.append(proc_ms)
+                tm.step(res, sent_t)
+                lines = tm.prompt(res.t)
+                if tm.phase != last_phase:  # terminal prompts, for --no-preview
+                    if tm.phase == "lead_in":
+                        print(f"  Starting in {args.lead_in:.0f} s. Click into Minecraft.")
+                    elif tm.phase == "settle":
+                        print(f"  {lines[0]}: {lines[1]}")
+                    elif tm.phase == "idle_intro":
+                        print(f"  Idle part next ({args.idle_seconds:.0f} s): play normally, NO gestures.")
+                    elif tm.phase == "idle":
+                        print("  Idle part started.")
+                    last_phase = tm.phase
+                if preview:
+                    _overlay(frame, res, lines + [game_line])
+                    if show(WINDOW, frame) in (27, ord("q")):
+                        break
+                if tm.done:
+                    break
+        except KeyboardInterrupt:
+            pass
+        if started is not None and not tm.done:  # quit, Ctrl+C, or the video file ended
+            tm.abort(last_t)
+            print("Stopped early; reporting the finished trials.")
+        if started is not None:
+            time.sleep(0.5)  # let the last key presses arrive from the mod
+        actions = listener.snapshot() if listener else []
+        connected = bool(listener and (listener.game_ready or actions))
+        if listener:
+            listener.close()
+    if started is None:
+        print("Test cancelled before it started.")
+        return 1
+
+    for tr in tm.trials:
+        print(f"  {tr.index:>2}. {tr.target:<12} -> {tr.predicted:<12} {'ok' if tr.correct else 'MISS'}")
+    report = summarize(tm, actions, connected, processing, settings={
+        "profile": profile.name, "repeats": args.repeats, "relax": args.relax, "settle": args.settle,
+        "window": args.window, "idle_seconds": args.idle_seconds, "min_frames": args.min_frames,
+        "min_confidence": args.min_confidence, "k": args.k, "reject": args.reject,
+    })
+    out = Path(args.out) if args.out else profile.reports_dir
+    paths = write_outputs(report, out)
+    print()
+    print(to_markdown(report).split("\n## ")[0].strip())
+    print(f"\nReport: {paths['markdown']}\nTrials CSV: {paths['trials_csv']}\nIdle CSV: {paths['idle_csv']}")
+    return 0
+
+
 def cmd_evaluate(args) -> int:
     from .evaluate import cross_session, cross_validate, holdout, to_markdown, write_report
 
@@ -676,6 +800,28 @@ def build_parser() -> argparse.ArgumentParser:
     common(sp, pipeline=True)
     sp.add_argument("--minutes", type=float, default=5)
     sp.set_defaults(func=cmd_idle_test)
+
+    sp = sub.add_parser("testmode", help="testing mode: accuracy, gesture->game latency, false activations")
+    common(sp, pipeline=True)
+    sp.add_argument("--gestures", help="comma list (default: all trained except neutral)")
+    sp.add_argument("--swipes", action="store_true", help="also test swipe_left and swipe_right")
+    sp.add_argument("--repeats", type=int, default=5, help="trials per gesture (default: %(default)s)")
+    sp.add_argument("--relax", type=float, default=1.0, help="seconds of rest before each prompt")
+    sp.add_argument("--settle", type=float, default=1.5, help="seconds to form the gesture before scoring")
+    sp.add_argument("--window", type=float, default=1.0, help="seconds scored per trial")
+    sp.add_argument("--idle-seconds", type=float, default=60.0,
+                    help="idle part for false activations per minute (0 = skip; default: %(default)s)")
+    sp.add_argument("--lead-in", type=float, default=3.0,
+                    help="seconds after starting before trial 1, to click back into Minecraft")
+    sp.add_argument("--seed", type=int)
+    sp.add_argument("--host", default=DEFAULT_HOST)
+    sp.add_argument("--port", type=int, default=DEFAULT_PORT, help="gesture stream port the mod connects to")
+    sp.add_argument("--status-port", type=int, default=4766, help="the mod's status stream port")
+    sp.add_argument("--no-game", action="store_true", help="do not read the mod (vision-only latency)")
+    sp.add_argument("--wait-game", type=float, default=15.0,
+                    help="with --no-preview: seconds to wait for the game before starting anyway")
+    sp.add_argument("--out", help="report folder (default: profile reports/)")
+    sp.set_defaults(func=cmd_testmode)
 
     sp = sub.add_parser("evaluate", help="offline accuracy from recordings")
     common(sp, camera=False)

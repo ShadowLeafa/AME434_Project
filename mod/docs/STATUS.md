@@ -54,7 +54,11 @@ do right now" without being inside Minecraft.
 disconnected"...), `blocked` and confirms.
 
 `latency_ms` is the time from the camera capturing the frame that triggered
-the action (the vision event's `t`) to the mod pressing the key, which is the
-deck's **gesture → in-game action < 150 ms** measurement. Both processes run on
-the same computer, so their clocks agree. Log these lines during the user
-study to report it.
+the action (the vision event's `t`) to the mod pressing the key. Both
+processes run on the same computer, so their clocks agree. It starts after
+debouncing; `gesturecraft-vision testmode` uses these `action` lines and
+`t` to measure the full **input latency ≤ 300 ms** target from gesture onset
+(vision/README.md, "Testing mode").
+
+The core dry run (`gradlew -p core run`) publishes this stream too, on the
+same port (`--status-port 0` turns it off).

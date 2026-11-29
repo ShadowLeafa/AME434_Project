@@ -45,7 +45,9 @@ def test_cross_session_needs_two_sessions(samples):
 def test_false_activation_rate():
     assert false_activation_rate(0, 300)["meets_target"]
     r = false_activation_rate(3, 600)
-    assert r["per_5_min"] == 1.5 and not r["meets_target"]
+    assert r["per_min"] == 0.3 and r["per_5_min"] == 1.5 and r["meets_target"]
+    assert false_activation_rate(5, 60)["meets_target"]  # 5 per minute is still within target
+    assert not false_activation_rate(60, 600)["meets_target"]
 
 
 def test_report_files(tmp_path, samples):
