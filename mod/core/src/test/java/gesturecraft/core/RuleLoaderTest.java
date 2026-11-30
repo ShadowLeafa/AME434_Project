@@ -55,8 +55,13 @@ class RuleLoaderTest {
         try (var in = getClass().getResourceAsStream("/gesturecraft/default-rules-v1.json")) {
             v1 = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
         }
-        assertTrue(RuleLoader.isUntouchedOldDefault(v1));
-        assertTrue(RuleLoader.isUntouchedOldDefault(v1.replace("\n", "\r\n")), "Windows line endings");
+        // git may check this file out with either line ending (autocrlf on Windows), so build both.
+        String lf = v1.replace("\r\n", "\n");
+        String crlf = lf.replace("\n", "\r\n");
+        assertTrue(RuleLoader.isUntouchedOldDefault(v1), "as checked out");
+        assertTrue(RuleLoader.isUntouchedOldDefault(lf), "Unix line endings");
+        assertTrue(RuleLoader.isUntouchedOldDefault(crlf), "Windows line endings");
+        assertTrue(RuleLoader.isUntouchedOldDefault("\uFEFF" + crlf), "saved by an editor that adds a BOM");
         assertFalse(RuleLoader.isUntouchedOldDefault(v1.replace("\"attack\"", "\"jump\"")), "edited: keep it");
         assertFalse(RuleLoader.isUntouchedOldDefault(RuleLoader.defaultJson()));
         assertFalse(RuleLoader.isUntouchedOldDefault(null));
