@@ -97,6 +97,15 @@ class GesturePipeline:
         self._primary = "right" if self.roles["right"] == GESTURES else "left"
 
     @property
+    def primary_side(self) -> str:
+        """The side whose gesture is reported as the primary (v1) hand."""
+        return self._primary
+
+    def recentre(self, side: str, palm: Sequence[float]) -> None:
+        """Make ``palm`` the new resting position (zero offset) of that hand."""
+        self.neutral[side] = np.asarray(palm, dtype=np.float32)
+
+    @property
     def stabilizer(self) -> GestureStabilizer:
         return self.stabilizers[self._primary]
 

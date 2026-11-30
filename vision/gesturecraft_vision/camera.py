@@ -103,6 +103,9 @@ class FrameSource:
                     return None
                 cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
                 cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+                # Keep at most one frame queued so tracking (and looking around) uses the newest
+                # frame, not one that waited in the driver's buffer. Ignored where unsupported.
+                cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
                 ok, frame = cap.read()
                 if not ok or frame is None:
                     cap.release()
