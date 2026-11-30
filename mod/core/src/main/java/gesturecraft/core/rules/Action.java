@@ -72,6 +72,18 @@ public enum Action {
         return keys;
     }
 
+    /**
+     * True for one-shot actions that make sense to fire again and again while the gesture is held
+     * ({@link Mode#REPEAT}). Opening / closing screens and the inventory left click (pick up, then
+     * put down again) are left out on purpose.
+     */
+    public boolean repeatable() {
+        return switch (this) {
+            case ATTACK, PLACE, USE, JUMP, HOTBAR_NEXT, HOTBAR_PREV, DROP_ITEM, INVENTORY_RIGHT_CLICK, QUICK_MOVE -> true;
+            default -> false;
+        };
+    }
+
     public String id() {
         return name().toLowerCase(Locale.ROOT);
     }

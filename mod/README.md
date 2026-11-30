@@ -65,8 +65,8 @@ Every push also builds the jar on GitHub (Actions → CI → artifact
 Written on first start to `.minecraft/config/gesturecraft/`
 (or `mod/run/config/gesturecraft/` with `runClient`):
 
-- `rules.json`: what each gesture does in each context, toggles, confirm
-  holds, the stop-palm lock. See [docs/RULES.md](docs/RULES.md).
+- `rules.json`: what each gesture does in each context, hold / repeat /
+  toggle modes and repeat speed, confirm holds, the stop-palm lock. See [docs/RULES.md](docs/RULES.md).
 - `settings.json`: vision host/port, look speed, dead zone, curve, smoothing,
   snap-turn mode, cursor speed, HUD on/off, watchdog.
 
@@ -86,7 +86,9 @@ Written on first start to `.minecraft/config/gesturecraft/`
 ## Safety rules
 
 - A gesture's meaning is fixed when it starts; held actions keep going until
-  the gesture ends.
+  the gesture ends. Repeat actions (attack, place) only fire again while the
+  latest camera frame still shows the gesture, and stop if the crosshair moves
+  onto a villager, player or pet that would need a confirm hold.
 - Context must be stable for 150 ms before gestures follow it.
 - Attacking villagers, players, pets and player-built golems needs an 800 ms
   confirm hold, as does `drop_item`.

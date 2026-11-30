@@ -27,11 +27,14 @@ public final class RuleTable {
     private final int contextStableMs;
     private final String lockGesture;
     private final int lockHoldMs;
+    private final Repeat repeat;
+    private final Map<Action, Repeat> repeatPerAction;
     private final List<String> warnings;
 
     RuleTable(List<Context> priority, Map<Context, Map<String, Action>> contexts, Map<String, Action> cameraHand,
               Map<Action, Mode> modes, Map<Action, Integer> confirmMs, int confirmProtectedMs, int contextStableMs,
-              String lockGesture, int lockHoldMs, List<String> warnings) {
+              String lockGesture, int lockHoldMs, Repeat repeat, Map<Action, Repeat> repeatPerAction,
+              List<String> warnings) {
         this.priority = List.copyOf(priority);
         EnumMap<Context, Map<String, Action>> c = new EnumMap<>(Context.class);
         contexts.forEach((k, v) -> c.put(k, Collections.unmodifiableMap(new LinkedHashMap<>(v))));
@@ -47,6 +50,10 @@ public final class RuleTable {
         this.contextStableMs = contextStableMs;
         this.lockGesture = lockGesture;
         this.lockHoldMs = lockHoldMs;
+        this.repeat = repeat == null ? Repeat.DEFAULT : repeat;
+        EnumMap<Action, Repeat> rp = new EnumMap<>(Action.class);
+        rp.putAll(repeatPerAction);
+        this.repeatPerAction = Collections.unmodifiableMap(rp);
         this.warnings = List.copyOf(warnings);
     }
 
@@ -108,6 +115,21 @@ public final class RuleTable {
 
     public int lockHoldMs() {
         return lockHoldMs;
+    }
+
+    /** Repeat timing for {@code a} when it runs in {@link Mode#REPEAT}. */
+    public Repeat repeat(Action a) {
+        return repeatPerAction.getOrDefault(a, repeat);
+    }
+
+    /** The {@code repeat} timing used by actions without their own entry. */
+    public Repeat defaultRepeat() {
+        return repeat;
+    }
+
+    /** Per-action repeat timings ({@code repeat.per_action}). */
+    public Map<Action, Repeat> repeatPerAction() {
+        return repeatPerAction;
     }
 
     /** Problems found while loading (unknown actions, bad values). The table still works. */

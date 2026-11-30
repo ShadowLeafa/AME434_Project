@@ -18,6 +18,7 @@ sourceSets {
     }
     test {
         java { srcDir 'core/src/test/java' }
+        resources { srcDir 'core/src/test/resources' }
     }
 }
 

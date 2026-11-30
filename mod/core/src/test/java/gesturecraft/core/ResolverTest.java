@@ -46,6 +46,17 @@ class ResolverTest {
         r.onFrame(frame("neutral", 0), now);
     }
 
+    /** Ticks for {@code ms} while the gesture hand keeps showing {@code gesture}; returns the sink calls. */
+    List<String> holdFor(GameState s, String gesture, long ms) {
+        long until = now + ms;
+        while (now < until) {
+            now += 50;
+            r.tick(s, now);
+            r.onFrame(frame(gesture, 0), now);
+        }
+        return sink.take();
+    }
+
     /** Ticks until a new context is stable (default 150 ms). */
     void settle(GameState s) {
         for (int i = 0; i < 5; i++) {
@@ -128,7 +139,7 @@ class ResolverTest {
         r.onFrame(frame("fist", 820), now);
         assertEquals(List.of("click ATTACK"), sink.take());
         assertNull(r.pendingConfirm());
-        assertEquals(Phase.TAP, records.get(records.size() - 1).phase());
+        assertEquals(Phase.START, records.get(records.size() - 1).phase(), "attack repeats while held");
         assertEquals("confirmed", records.get(records.size() - 1).detail());
     }
 
@@ -388,5 +399,113 @@ class ResolverTest {
         r.setRules(RuleLoader.defaults());
         assertTrue(sink.down.isEmpty());
         assertNull(r.lockedContext());
+    }
+    // ------------------------------------------------------------ hold to repeat
+    @Test
+    void holdingPointKeepsPlacing() {
+        settle(BLOCK);
+        r.onEvent(start("point"), now);
+        assertEquals(List.of("click USE"), sink.take(), "fires at once, like a tap");
+        assertEquals(List.of(), holdFor(BLOCK, "point", 550), "nothing more before the 600 ms delay");
+        assertEquals(List.of("click USE"), holdFor(BLOCK, "point", 50));
+        assertEquals(List.of("click USE", "click USE"), holdFor(BLOCK, "point", 500), "then every 250 ms");
+        assertTrue(r.activeActions().contains("place"));
+        r.onEvent(end("point"), now);
+        assertEquals(List.of(), holdFor(BLOCK, "neutral", 1000));
+        assertTrue(r.activeActions().isEmpty());
+        ActionRecord last = records.stream().filter(x -> x.phase() == Phase.END).reduce((a, b) -> b).orElseThrow();
+        assertEquals("4x", last.detail());
+        assertEquals(3, records.stream().filter(x -> x.phase() == Phase.REPEAT).count(),
+                "first fire is START, the other three REPEAT");
+    }
+
+    @Test
+    void aQuickGestureStillFiresOnce() {
+        settle(BLOCK);
+        r.onEvent(start("point"), now);
+        holdFor(BLOCK, "point", 400);
+        r.onEvent(end("point"), now);
+        assertEquals(List.of(), holdFor(BLOCK, "neutral", 1000));
+        assertTrue(records.stream().noneMatch(x -> x.phase() == Phase.REPEAT));
+    }
+
+    @Test
+    void repeatWaitsWhileTheHandIsNotVisible() {
+        settle(BLOCK);
+        r.onEvent(start("point"), now);
+        sink.take();
+        // frames keep coming (so no watchdog) but the hand is gone: never fire blind
+        assertEquals(List.of(), holdFor(BLOCK, "none", 900));
+        // hand back, still pointing: repeats resume
+        assertEquals(List.of("click USE"), holdFor(BLOCK, "point", 100));
+    }
+
+    @Test
+    void repeatStopsWhenNoFramesArrive() {
+        settle(BLOCK);
+        r.onEvent(start("point"), now);
+        sink.take();
+        holdFor(BLOCK, "point", 100);
+        now += 700; // frames stop; tick only
+        r.tick(BLOCK, now);
+        assertEquals(List.of(), sink.take(), "stale frame: no repeat");
+        now += 400;
+        r.tick(BLOCK, now);
+        assertTrue(r.activeActions().isEmpty(), "watchdog ends the repeat");
+    }
+
+    @Test
+    void attackRepeatsAtSwordSpeedAndStopsOnAVillager() {
+        settle(ZOMBIE);
+        r.onEvent(start("fist"), now);
+        assertEquals(List.of("click ATTACK"), sink.take());
+        assertEquals(List.of(), holdFor(ZOMBIE, "fist", 600));
+        assertEquals(List.of("click ATTACK"), holdFor(ZOMBIE, "fist", 50));
+        assertEquals(List.of("click ATTACK"), holdFor(ZOMBIE, "fist", 650));
+        // the zombie dies, a villager walks into the crosshair while the fist is still closed
+        assertEquals(List.of(), holdFor(VILLAGER, "fist", 2000));
+        assertTrue(r.activeActions().isEmpty());
+        ActionRecord end = records.stream().filter(x -> x.phase() == Phase.END).reduce((a, b) -> b).orElseThrow();
+        assertTrue(end.detail().startsWith("stopped"), end.detail());
+    }
+
+    @Test
+    void aConfirmedAttackKeepsRepeating() {
+        settle(VILLAGER);
+        r.onEvent(start("fist"), now);
+        r.onFrame(frame("fist", 820), now);
+        assertEquals(List.of("click ATTACK"), sink.take());
+        assertEquals(List.of("click ATTACK"), holdFor(VILLAGER, "fist", 700), "the player chose this");
+    }
+
+    @Test
+    void openingAScreenStopsARepeat() {
+        settle(BLOCK);
+        r.onEvent(start("point"), now);
+        sink.take();
+        tick(INVENTORY);
+        assertTrue(r.activeActions().isEmpty());
+        assertEquals(List.of(), holdFor(BLOCK, "point", 1500), "closing the screen does not restart it");
+    }
+
+    @Test
+    void aSwipeOnARepeatActionFiresOnce() {
+        r.setRules(RuleLoader.parse("{\"contexts\":{\"default\":{\"swipe_right\":\"hotbar_next\",\"fist\":\"hotbar_next\"}},"
+                + "\"modes\":{\"hotbar_next\":\"repeat\"},\"repeat\":{\"delay_ms\":300,\"every_ms\":100}}"));
+        settle(GameState.idle());
+        r.onEvent(swipe("right"), now);
+        assertEquals(List.of("hotbar 1"), holdFor(GameState.idle(), "neutral", 1000));
+        // a held gesture scrolls on: 1 at start, then at 300, 400, 500
+        r.onEvent(start("fist"), now);
+        assertEquals(List.of("hotbar 1", "hotbar 1", "hotbar 1", "hotbar 1"), holdFor(GameState.idle(), "fist", 500));
+    }
+
+    @Test
+    void pendingProgressForTheHud() {
+        settle(VILLAGER);
+        assertEquals(-1, r.pendingProgress());
+        r.onEvent(start("fist"), now);
+        r.onFrame(frame("fist", 400), now);
+        assertEquals(0.5, r.pendingProgress(), 1e-9);
     }
 }
