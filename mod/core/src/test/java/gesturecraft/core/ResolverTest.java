@@ -224,6 +224,50 @@ class ResolverTest {
     }
 
     @Test
+    void swimmingUpDoesNotLockTheContext() {
+        GameState water = GameState.idle().inWater(true);
+        settle(water);
+        assertEquals(Context.IN_WATER, r.context());
+        sink.take();
+        r.onEvent(start("open_palm"), now);
+        assertEquals(List.of("press JUMP"), sink.take());
+        // swim up for 3 s: holding the palm is the action, never a lock
+        long until = now + 3000;
+        while (now < until) {
+            now += 50;
+            r.tick(water, now);
+            r.onFrame(frame("open_palm", 3000 - (until - now)), now);
+        }
+        assertNull(r.lockedContext());
+        assertTrue(records.stream().noneMatch(x -> x.phase() == Phase.LOCK));
+        r.onEvent(end("open_palm"), now);
+        assertEquals(List.of("release JUMP"), sink.take());
+
+        // out of the water the fist mines again straight away
+        settle(BLOCK);
+        assertEquals(Context.LOOKING_AT_BLOCK, r.context());
+        r.onEvent(start("fist"), now);
+        assertEquals(List.of("press ATTACK"), sink.take());
+    }
+
+    @Test
+    void shieldingDoesNotLockTheContext() {
+        settle(ZOMBIE.withShield(true));
+        r.onEvent(start("open_palm"), now);
+        r.onFrame(frame("open_palm", 1500), now);
+        assertNull(r.lockedContext());
+        // the action stopping mid-hold (a screen opens) does not turn the rest of this hold into a lock
+        now += 50;
+        r.tick(INVENTORY, now);
+        r.onFrame(frame("open_palm", 1550), now);
+        now += 50;
+        r.tick(ZOMBIE.withShield(true), now);
+        r.onFrame(frame("open_palm", 1600), now);
+        assertEquals(Context.LOOKING_AT_MOB, r.context());
+        assertNull(r.lockedContext());
+    }
+
+    @Test
     void cameraHandFistTogglesWalking() {
         settle(BLOCK);
         r.onEvent(start("left", "fist"), now);

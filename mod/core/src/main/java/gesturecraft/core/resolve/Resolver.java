@@ -40,7 +40,9 @@ import java.util.Set;
  *       releases everything, toggles included.</li>
  *   <li>Risky actions (attacking a villager, player or pet; anything in {@code confirm_ms}) only
  *       fire once the gesture has been held for the confirm time.</li>
- *   <li>Holding the lock gesture ({@code open_palm}, 1 s) locks the current context; again unlocks.</li>
+ *   <li>Holding the lock gesture ({@code open_palm}, 1 s) locks the current context; again unlocks.
+ *       Not while that gesture is driving a held action (swim up, shield, eat): then the hold is
+ *       the action, otherwise swimming up for a second would lock the player into {@code in_water}.</li>
  * </ul>
  */
 public final class Resolver {
@@ -234,7 +236,12 @@ public final class Resolver {
                     continue;
                 }
                 if (lock.equals(h.gesture())) {
-                    if (h.heldMs() >= rules.lockHoldMs() && lockFired.add(h.side())) {
+                    if (busyWith(h.side(), lock)) {
+                        // The palm is doing a held action right now (swim up in water, shield
+                        // facing a mob, eating): holding it is the action, not a lock request.
+                        // Use up this hold so it cannot lock once the action stops either.
+                        lockFired.add(h.side());
+                    } else if (h.heldMs() >= rules.lockHoldMs() && lockFired.add(h.side())) {
                         toggleLock(h);
                     }
                 } else {
@@ -546,6 +553,20 @@ public final class Resolver {
 
     private boolean anythingActive() {
         return !active.isEmpty() || !toggled.isEmpty() || !pending.isEmpty() || !repeating.isEmpty();
+    }
+
+    /** {@code hand} is holding {@code gesture} to keep an action going (held, repeating or confirming). */
+    private boolean busyWith(String hand, String gesture) {
+        Active a = active.get(hand);
+        if (a != null && a.gesture().equals(gesture)) {
+            return true;
+        }
+        Repeating rp = repeating.get(hand);
+        if (rp != null && rp.gesture.equals(gesture)) {
+            return true;
+        }
+        Pending p = pending.get(hand);
+        return p != null && p.gesture().equals(gesture);
     }
 
     private void toggleLock(HandState h) {

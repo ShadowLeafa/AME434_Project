@@ -131,7 +131,7 @@ the next. A quick gesture still does it once.
 | place | right-hand point; hold it to keep placing |
 | jump / shield / close inventory / swim up | right-hand open palm |
 | change hotbar slot | thumb swipe left / right |
-| lock the current meaning | hold the open palm 1 s (again to unlock) |
+| lock the current meaning | hold the open palm 1 s (again to unlock); not while swimming up or shielding |
 | pause everything | **F8** |
 | reload edited rules | **F9** |
 
