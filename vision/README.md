@@ -79,6 +79,23 @@ rings use the mod's default dead zone; if you changed `look.dead_zone` or
 window, so no outlines and no C key; the game's own look indicator (bottom
 right) still shows where the camera hand is.
 
+**Preview size.** To keep the preview out of the way while playing, make it
+smaller and park it in a corner:
+
+```bash
+python -m gesturecraft_vision run --preview-scale 0.5 --preview-corner top-right
+```
+
+Top right keeps it clear of the mod's HUD (top left) and look indicator
+(bottom right). `--preview-scale` is a fraction of 640x480 (0.25 to 2; 0.5 gives 320x240).
+You can also press **+** / **-** in the preview, or drag the window's edge.
+The text stays readable at small sizes (it is drawn at the window's size, not
+shrunk with the picture). The size and corner are remembered in
+`~/.gesturecraft/preview.json` for every command and profile, so you only
+pass them once; `--preview-corner none` turns the corner placement off. The
+preview stays on top of other windows; if Minecraft hides it in fullscreen
+(F11), play in a maximised window instead.
+
 Always include `neutral` (a relaxed hand). It gives the classifier somewhere
 to put idle hands, which keeps false activations down.
 
