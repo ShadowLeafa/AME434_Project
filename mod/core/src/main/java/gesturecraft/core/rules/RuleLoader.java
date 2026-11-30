@@ -56,7 +56,11 @@ public final class RuleLoader {
         if (json == null) {
             return false;
         }
-        String norm = json.replace("\r\n", "\n");
+        // Same text whatever line endings git or an editor gave it (CRLF on Windows), BOM or not.
+        String norm = json.replace("\r", "");
+        if (norm.startsWith("\uFEFF")) {
+            norm = norm.substring(1);
+        }
         try {
             byte[] d = MessageDigest.getInstance("SHA-256").digest(norm.getBytes(StandardCharsets.UTF_8));
             return OLD_DEFAULT_SHA256.contains(HexFormat.of().formatHex(d));
