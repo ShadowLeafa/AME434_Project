@@ -107,16 +107,22 @@ gesture does right now, e.g.
 
 ```
 GestureCraft: Looking at block
-fist: mine   point: place   palm: jump   swipe right: hotbar next   swipe left: hotbar prev
+fist: mine (hold)   point: place (repeat)   palm: jump   swipe right: hotbar next   swipe left: hotbar prev
+camera hand  fist: walk forward (toggle)   point: open inventory
 ```
+
+`(hold)` keeps going while you hold the gesture, `(repeat)` fires again and
+again while you hold it (keep pointing to keep placing blocks, keep a fist on
+a mob to keep attacking), `(toggle)` turns on with one gesture and off with
+the next. A quick gesture still does it once.
 
 | | default |
 |---|---|
 | look around | move the camera (left) hand away from its resting spot |
 | walk | camera-hand fist toggles walking forward (until lean-to-walk exists) |
 | open inventory | camera-hand point |
-| mine / attack / eat / pick up | right-hand fist (depends on context) |
-| place | right-hand point |
+| mine / attack / eat / pick up | right-hand fist (depends on context); hold it to keep attacking |
+| place | right-hand point; hold it to keep placing |
 | jump / shield / close inventory / swim up | right-hand open palm |
 | change hotbar slot | thumb swipe left / right |
 | lock the current meaning | hold the open palm 1 s (again to unlock) |

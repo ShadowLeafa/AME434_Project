@@ -8,6 +8,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
@@ -26,6 +29,14 @@ public final class RuleLoader {
 
     public static final String DEFAULT_RESOURCE = "/gesturecraft/default-rules.json";
 
+    /**
+     * SHA-256 (line endings normalized to \n) of every earlier built-in {@code rules.json}. A file
+     * on disk matching one of these was never edited, so the mod may swap in the new defaults.
+     */
+    private static final List<String> OLD_DEFAULT_SHA256 = List.of(
+            "a6dd8073120ebea11b14cf4da2e4612da053ebffcf81d7c4dba4ef89a003f560" // v1, 2026-11-27
+    );
+
     private RuleLoader() {
     }
 
@@ -37,6 +48,20 @@ public final class RuleLoader {
             return new String(in.readAllBytes(), StandardCharsets.UTF_8);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
+        }
+    }
+
+    /** True if {@code json} is an older built-in default that nobody edited (safe to replace). */
+    public static boolean isUntouchedOldDefault(String json) {
+        if (json == null) {
+            return false;
+        }
+        String norm = json.replace("\r\n", "\n");
+        try {
+            byte[] d = MessageDigest.getInstance("SHA-256").digest(norm.getBytes(StandardCharsets.UTF_8));
+            return OLD_DEFAULT_SHA256.contains(HexFormat.of().formatHex(d));
+        } catch (NoSuchAlgorithmException e) {
+            return false;
         }
     }
 
@@ -118,7 +143,7 @@ public final class RuleLoader {
                 if (a == null || a == Action.NONE) {
                     warn.add("modes: unknown action '" + e.getKey() + "'");
                 } else if (m == null) {
-                    warn.add("modes." + e.getKey() + ": use \"tap\", \"hold\" or \"toggle\"");
+                    warn.add("modes." + e.getKey() + ": use \"tap\", \"hold\", \"toggle\" or \"repeat\"");
                 } else if (!modeAllowed(a, m)) {
                     warn.add("modes." + e.getKey() + ": " + a.id() + " cannot be " + m.name().toLowerCase(Locale.ROOT));
                 } else {
@@ -152,8 +177,25 @@ public final class RuleLoader {
         }
         int lockHold = Math.max(100, intOf(lock.get("hold_ms"), 1000));
 
+        // ---- repeat timing
+        JsonObject rep = obj(root, "repeat");
+        Repeat repeat = repeatOf(rep, Repeat.DEFAULT);
+        Map<Action, Repeat> perAction = new EnumMap<>(Action.class);
+        for (Map.Entry<String, JsonElement> e : obj(rep, "per_action").entrySet()) {
+            Action a = Action.fromId(e.getKey());
+            if (a == null || a == Action.NONE) {
+                warn.add("repeat.per_action: unknown action '" + e.getKey() + "'");
+            } else if (!a.repeatable()) {
+                warn.add("repeat.per_action." + e.getKey() + ": " + a.id() + " cannot repeat");
+            } else if (!e.getValue().isJsonObject()) {
+                warn.add("repeat.per_action." + e.getKey() + ": expected {\"delay_ms\": ..., \"every_ms\": ...}");
+            } else {
+                perAction.put(a, repeatOf(e.getValue().getAsJsonObject(), repeat));
+            }
+        }
+
         return new RuleTable(priority, contexts, camera, modes, confirm, confirmProtected, stable, lockGesture,
-                lockHold, warn);
+                lockHold, repeat, perAction, warn);
     }
 
     private static Map<String, Action> mapping(String where, JsonObject o, Context c, List<String> warn) {
@@ -201,6 +243,9 @@ public final class RuleLoader {
         if (m == Mode.TAP) {
             return true;
         }
+        if (m == Mode.REPEAT) {
+            return a.repeatable();
+        }
         // HOLD / TOGGLE need something that can be held.
         return a.defaultMode() == Mode.HOLD;
     }
@@ -210,8 +255,13 @@ public final class RuleLoader {
             case "tap" -> Mode.TAP;
             case "hold" -> Mode.HOLD;
             case "toggle" -> Mode.TOGGLE;
+            case "repeat" -> Mode.REPEAT;
             default -> null;
         };
+    }
+
+    private static Repeat repeatOf(JsonObject o, Repeat fallback) {
+        return new Repeat(intOf(o.get("delay_ms"), fallback.delayMs()), intOf(o.get("every_ms"), fallback.everyMs()));
     }
 
     private static JsonObject obj(JsonObject root, String key) {
@@ -243,6 +293,6 @@ public final class RuleLoader {
             }
         }
         return new RuleTable(t.priority(), ctx, t.cameraHandMapping(), modes, confirm, t.confirmProtectedMs(),
-                t.contextStableMs(), t.lockGesture(), t.lockHoldMs(), w);
+                t.contextStableMs(), t.lockGesture(), t.lockHoldMs(), t.defaultRepeat(), t.repeatPerAction(), w);
     }
 }

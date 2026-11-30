@@ -90,11 +90,18 @@ public final class StatusPublisher {
         o.addProperty("context", r.context().id());
         o.addProperty("locked", r.lockedContext() == null ? null : r.lockedContext().id());
         o.addProperty("pending_confirm", r.pendingConfirm());
+        double progress = r.pendingProgress();
+        if (progress >= 0) {
+            o.addProperty("pending_progress", Math.round(progress * 10) / 10.0);
+        } else {
+            o.add("pending_progress", null);
+        }
         JsonArray active = new JsonArray();
         r.activeActions().forEach(active::add);
         o.add("active", active);
         o.add("mapping", mapping(r.currentMapping()));
         o.add("camera_hand", mapping(r.rules().cameraHandMapping()));
+        o.add("modes", modes(r));
         GameState g = r.gameState();
         JsonObject game = new JsonObject();
         game.addProperty("in_game", g.inGame());
@@ -107,6 +114,22 @@ public final class StatusPublisher {
         game.addProperty("in_water", g.inWater());
         game.addProperty("has_shield", g.hasShield());
         o.add("game", game);
+        return o;
+    }
+
+    /** Mode of every action in the current mapping and the camera hand's, e.g. {@code "place":"repeat"}. */
+    private static JsonObject modes(Resolver r) {
+        JsonObject o = new JsonObject();
+        for (Action a : r.currentMapping().values()) {
+            if (a != Action.NONE) {
+                o.addProperty(a.id(), r.rules().mode(a).name().toLowerCase(Locale.ROOT));
+            }
+        }
+        for (Action a : r.rules().cameraHandMapping().values()) {
+            if (a != Action.NONE) {
+                o.addProperty(a.id(), r.rules().mode(a).name().toLowerCase(Locale.ROOT));
+            }
+        }
         return o;
     }
 

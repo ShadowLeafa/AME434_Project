@@ -8,6 +8,7 @@ import gesturecraft.core.rules.Action;
 import gesturecraft.core.rules.Context;
 import gesturecraft.core.rules.Key;
 import gesturecraft.core.rules.Mode;
+import gesturecraft.core.rules.Repeat;
 import gesturecraft.core.rules.RuleTable;
 import gesturecraft.core.state.GameState;
 
@@ -32,6 +33,9 @@ import java.util.Set;
  * <ul>
  *   <li>A gesture's meaning is fixed when it starts. A held action (mining) keeps going until the
  *       gesture ends, even if the crosshair moves onto a mob.</li>
+ *   <li>A {@code repeat} action (attack, place) fires once at the start and then keeps firing while
+ *       the gesture is held. It only repeats while the latest frame still shows the gesture, and it
+ *       stops if the crosshair moves onto a villager, player or pet that needs a confirm hold.</li>
  *   <li>Opening or closing a screen, pausing, losing the vision stream, or reloading the rules
  *       releases everything, toggles included.</li>
  *   <li>Risky actions (attacking a villager, player or pet; anything in {@code confirm_ms}) only
@@ -58,6 +62,8 @@ public final class Resolver {
     /** Held / continuous action per hand side. */
     private final Map<String, Active> active = new LinkedHashMap<>();
     private final Map<Action, Active> toggled = new LinkedHashMap<>();
+    /** Repeating action per hand side. */
+    private final Map<String, Repeating> repeating = new LinkedHashMap<>();
     private final Map<String, Pending> pending = new LinkedHashMap<>();
     private final Map<String, HandState> hands = new HashMap<>();
     private final Set<String> lockFired = new HashSet<>();
@@ -70,6 +76,29 @@ public final class Resolver {
     }
 
     private record Pending(String hand, String gesture, Action action, Context context, int confirmMs, double t) {
+    }
+
+    private static final class Repeating {
+        final String hand;
+        final String gesture;
+        final Action action;
+        final Context context;
+        final Repeat timing;
+        /** Confirm hold the action already passed; a target needing more stops the repeat. */
+        final int confirmedMs;
+        long nextMs;
+        int count = 1;
+
+        Repeating(String hand, String gesture, Action action, Context context, Repeat timing, int confirmedMs,
+                  long nextMs) {
+            this.hand = hand;
+            this.gesture = gesture;
+            this.action = action;
+            this.context = context;
+            this.timing = timing;
+            this.confirmedMs = confirmedMs;
+            this.nextMs = nextMs;
+        }
     }
 
     /** Where the look or cursor input comes from this frame. */
@@ -130,6 +159,9 @@ public final class Resolver {
         if (nowMs - lastFrameMs > watchdogMs && anythingActive()) {
             releaseAll("no vision frames for " + watchdogMs + " ms");
         }
+        if (enabled) {
+            repeatDue(nowMs);
+        }
     }
 
     /** The vision connection dropped. */
@@ -179,7 +211,7 @@ public final class Resolver {
                 emit(Phase.CONFIRM_CANCELLED, p.action(), p.context(), p.gesture(), p.hand(), -1, "gesture changed");
             } else if (h.heldMs() >= p.confirmMs()) {
                 pending.remove(p.hand());
-                fire(p.hand(), p.gesture(), p.action(), p.context(), p.t(), nowMs, "confirmed");
+                fire(p.hand(), p.gesture(), p.action(), p.context(), p.confirmMs(), p.t(), nowMs, "confirmed");
             }
         }
         // stop palm: lock / unlock the context
@@ -262,7 +294,25 @@ public final class Resolver {
                 out.add(a.action().id());
             }
         }
+        for (Repeating rp : repeating.values()) {
+            if (!out.contains(rp.action.id())) {
+                out.add(rp.action.id());
+            }
+        }
         return out;
+    }
+
+    /** How far the pending confirm hold is, 0..1, or -1 when nothing is waiting. */
+    public double pendingProgress() {
+        if (pending.isEmpty()) {
+            return -1;
+        }
+        Pending p = pending.values().iterator().next();
+        HandState h = hands.get(p.hand());
+        if (h == null || !h.gesture().equals(p.gesture()) || p.confirmMs() <= 0) {
+            return 0;
+        }
+        return Math.max(0, Math.min(1, h.heldMs() / p.confirmMs()));
     }
 
     /** The action waiting for a confirm hold, or {@code null}. */
@@ -303,7 +353,7 @@ public final class Resolver {
             emit(Phase.CONFIRM_PENDING, a, ctx, ev.gesture(), hand, -1, "hold " + confirm + " ms to confirm");
             return;
         }
-        fire(hand, ev.gesture(), a, ctx, ev.t(), nowMs, null);
+        fire(hand, ev.gesture(), a, ctx, 0, ev.t(), nowMs, null);
     }
 
     private void swipe(VisionMessage.Event ev, long nowMs) {
@@ -334,12 +384,20 @@ public final class Resolver {
         }
     }
 
-    private void fire(String hand, String gesture, Action a, Context ctx, double t, long nowMs, String detail) {
+    private void fire(String hand, String gesture, Action a, Context ctx, int confirmedMs, double t, long nowMs,
+                      String detail) {
         double latency = latency(t, nowMs);
         switch (rules.mode(a)) {
             case TAP -> {
                 doTap(a);
                 emit(Phase.TAP, a, ctx, gesture, hand, latency, detail);
+            }
+            case REPEAT -> {
+                doTap(a);
+                Repeat timing = rules.repeat(a);
+                repeating.put(hand, new Repeating(hand, gesture, a, ctx, timing, confirmedMs,
+                        nowMs + timing.delayMs()));
+                emit(Phase.START, a, ctx, gesture, hand, latency, detail);
             }
             case HOLD -> {
                 List<Key> keys = keysFor(a);
@@ -381,6 +439,41 @@ public final class Resolver {
             a.keys().forEach(this::release);
             emit(Phase.END, a.action(), a.context(), a.gesture(), hand, -1, null);
         }
+        Repeating rp = repeating.get(hand);
+        if (rp != null && (gesture == null || rp.gesture.equals(gesture))) {
+            repeating.remove(hand);
+            emit(Phase.END, rp.action, rp.context, rp.gesture, hand, -1, rp.count + "x");
+        }
+    }
+
+    /** Fires the repeat actions whose time has come. */
+    private void repeatDue(long nowMs) {
+        if (repeating.isEmpty()) {
+            return;
+        }
+        boolean fresh = nowMs - lastFrameMs <= STALE_FRAME_MS;
+        for (Repeating rp : new ArrayList<>(repeating.values())) {
+            if (nowMs < rp.nextMs) {
+                continue;
+            }
+            HandState h = hands.get(rp.hand);
+            if (!fresh || h == null || !rp.gesture.equals(h.gesture())) {
+                // The hand is not (visibly) holding the gesture right now: wait, never fire blind.
+                // The end event or the watchdog will stop it for good.
+                continue;
+            }
+            if (confirmFor(rp.action) > rp.confirmedMs) {
+                repeating.remove(rp.hand);
+                emit(Phase.END, rp.action, rp.context, rp.gesture, rp.hand, -1,
+                        "stopped: target needs a confirm hold");
+                continue;
+            }
+            doTap(rp.action);
+            rp.count++;
+            // Catch up at most one step so a hiccup never fires a burst.
+            rp.nextMs = Math.max(rp.nextMs + rp.timing.everyMs(), nowMs + rp.timing.everyMs() / 2);
+            emit(Phase.REPEAT, rp.action, rp.context, rp.gesture, rp.hand, -1, Integer.toString(rp.count));
+        }
     }
 
     private void releaseAll(String reason) {
@@ -396,6 +489,7 @@ public final class Resolver {
         active.clear();
         toggled.clear();
         pending.clear();
+        repeating.clear();
         for (Key k : new ArrayList<>(keyRefs.keySet())) {
             if (keyRefs.getOrDefault(k, 0) > 0) {
                 sink.release(k);
@@ -406,7 +500,7 @@ public final class Resolver {
     }
 
     private boolean anythingActive() {
-        return !active.isEmpty() || !toggled.isEmpty() || !pending.isEmpty();
+        return !active.isEmpty() || !toggled.isEmpty() || !pending.isEmpty() || !repeating.isEmpty();
     }
 
     private void toggleLock(HandState h) {

@@ -3,6 +3,7 @@ package gesturecraft.core;
 import gesturecraft.core.rules.Action;
 import gesturecraft.core.rules.Context;
 import gesturecraft.core.rules.Mode;
+import gesturecraft.core.rules.Repeat;
 import gesturecraft.core.rules.RuleLoader;
 import gesturecraft.core.rules.RuleTable;
 import org.junit.jupiter.api.Test;
@@ -23,6 +24,42 @@ class RuleLoaderTest {
         assertEquals(800, t.confirmProtectedMs());
         assertEquals(Mode.TOGGLE, t.mode(WALK_FORWARD));
         assertEquals(Mode.HOLD, t.mode(MINE));
+        assertEquals(Mode.REPEAT, t.mode(ATTACK));
+        assertEquals(Mode.REPEAT, t.mode(PLACE));
+        assertEquals(Mode.TAP, t.mode(JUMP), "palm is also the lock gesture: jump stays one tap");
+        assertEquals(new Repeat(600, 250), t.repeat(PLACE));
+        assertEquals(new Repeat(650, 650), t.repeat(ATTACK));
+    }
+
+    @Test
+    void repeatModeAndTiming() {
+        RuleTable t = RuleLoader.parse("""
+                {"modes": {"hotbar_next": "repeat", "inventory_click": "repeat", "mine": "repeat"},
+                 "repeat": {"delay_ms": 300, "every_ms": 10,
+                            "per_action": {"hotbar_next": {"every_ms": 400}, "close_inventory": {}, "nope": {}}}}
+                """);
+        assertEquals(Mode.REPEAT, t.mode(HOTBAR_NEXT));
+        assertEquals(new Repeat(300, 400), t.repeat(HOTBAR_NEXT), "per action, delay inherited");
+        assertEquals(new Repeat(300, Repeat.MIN_EVERY_MS), t.repeat(PLACE), "never faster than a tick");
+        String w = String.join("\n", t.warnings());
+        assertTrue(w.contains("inventory_click cannot be repeat"), w);
+        assertTrue(w.contains("mine cannot be repeat"), w);
+        assertTrue(w.contains("close_inventory cannot repeat"), w);
+        assertTrue(w.contains("unknown action 'nope'"), w);
+        assertEquals(Mode.TAP, t.mode(INVENTORY_CLICK));
+    }
+
+    @Test
+    void untouchedOldDefaultsAreRecognised() throws Exception {
+        String v1;
+        try (var in = getClass().getResourceAsStream("/gesturecraft/default-rules-v1.json")) {
+            v1 = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        }
+        assertTrue(RuleLoader.isUntouchedOldDefault(v1));
+        assertTrue(RuleLoader.isUntouchedOldDefault(v1.replace("\n", "\r\n")), "Windows line endings");
+        assertFalse(RuleLoader.isUntouchedOldDefault(v1.replace("\"attack\"", "\"jump\"")), "edited: keep it");
+        assertFalse(RuleLoader.isUntouchedOldDefault(RuleLoader.defaultJson()));
+        assertFalse(RuleLoader.isUntouchedOldDefault(null));
     }
 
     /** The adaptive mapping table from the project deck (slide 6). */

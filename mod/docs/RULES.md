@@ -9,7 +9,9 @@ touching code. The mod writes the defaults on first start to
 mod/run/config/gesturecraft/rules.json           (./gradlew runClient)
 ```
 
-Edit it, then press **F9** in game to reload. Mistakes never stop the mod:
+Edit it, then press **F9** in game to reload. If you never edited the file,
+a new version of the mod replaces it with its new defaults on start
+(an edited file is always left alone; delete it to get the new defaults). Mistakes never stop the mod:
 bad entries are skipped and listed in the log (`latest.log`, lines starting
 `[GestureCraft] rules.json:`) and the HUD shows how many there were. If the
 whole file is broken JSON, the built-in defaults are used. Delete the file to
@@ -47,8 +49,9 @@ These work the same in every gameplay context and do nothing in screens.
 | action | default mode | what it does |
 |---|---|---|
 | `mine` | hold | hold attack: break blocks |
-| `attack` | tap | one attack / swing |
-| `place`, `use` | tap | right click once: place block, use item |
+| `attack` | repeat | attack / swing, again every 650 ms while held |
+| `place` | repeat | right click: place block, again every 250 ms while held |
+| `use` | tap | right click once: use item |
 | `use_hold` | hold | hold right click: draw bow, raise shield |
 | `eat` | hold | hold right click until eaten |
 | `jump` | tap | jump once |
@@ -68,18 +71,61 @@ These work the same in every gameplay context and do nothing in screens.
 
 `hold` actions start when the gesture starts and stop when it ends. Their
 meaning is fixed when they start: if you are mining and a mob walks into the
-crosshair, you keep mining until you open your hand.
+crosshair, you keep mining until you open your hand. The same goes for
+`repeat` actions (below).
 
 ## Modes
 
 ```json
-"modes": { "mine": "toggle", "walk_forward": "toggle" }
+"modes": { "mine": "hold", "walk_forward": "toggle", "attack": "repeat", "place": "repeat" }
 ```
 
-`toggle` turns a hold action on with one gesture and off with the next, so
-nobody has to strain to keep a pose (deck: "toggle, not hold"). `tap` makes
-a hold action fire once. Opening a screen, pausing (F8) or losing the vision
-stream turns every toggle off.
+| mode | works for | what happens |
+|---|---|---|
+| `tap` | every action | fires once when the gesture starts |
+| `hold` | hold actions (mine, eat, walk...) | key held down from gesture start to gesture end |
+| `toggle` | hold actions | one gesture turns it on, the next turns it off |
+| `repeat` | `attack`, `place`, `use`, `jump`, `hotbar_next`, `hotbar_prev`, `drop_item`, `inventory_right_click`, `quick_move` | fires once, then again and again while the gesture is held |
+
+`toggle` lets nobody strain to keep a pose (deck: "toggle, not hold").
+Opening a screen, pausing (F8) or losing the vision stream turns every
+toggle off and stops every hold and repeat.
+
+### Repeat ("hold to repeat")
+
+```json
+"repeat": {
+  "delay_ms": 600,
+  "every_ms": 250,
+  "per_action": {
+    "attack": { "delay_ms": 650, "every_ms": 650 }
+  }
+}
+```
+
+A `repeat` action fires as soon as the gesture starts, like `tap`. If the
+gesture is still held after `delay_ms` it fires again, then every
+`every_ms` until the gesture ends, like holding down a mouse button. The
+delay means a normal quick gesture still fires only once. `per_action`
+overrides the timing for one action; attack defaults to 650 ms, about a
+sword's cooldown, so each hit lands at full strength. `every_ms` cannot go
+below 50 ms (one game tick).
+
+Repeats are careful:
+
+- They only fire while the newest camera frame still shows the gesture. If
+  the hand drops out of view the repeat waits instead of firing blind.
+- If an attack repeat moves onto a villager, player or pet (anything that
+  needs `confirm_attack_protected_ms`), it stops. Release and hold again to
+  confirm.
+- An action with a `confirm_ms` hold fires for the first time once the hold
+  is confirmed, then repeats.
+- A swipe has no "held" time, so a repeat action on a swipe fires once.
+- `inventory_click`, `open_inventory` and `close_inventory` cannot repeat
+  (picking up and putting down again and again is never what you want).
+
+Opening the inventory with the camera hand while repeating place stops it at
+once, like every other held action.
 
 ## Safety
 
@@ -93,7 +139,8 @@ stream turns every toggle off.
   action with a confirm does nothing.
 - `confirm_attack_protected_ms`: attacking (or mining) a villager, wandering
   trader, player, tamed pet or player-built iron golem needs this hold.
-- The action bar says "Keep holding to ..." while a confirm is pending.
+- The action bar says "Keep holding to ..." while a confirm is pending, and
+  the HUD shows a progress bar until it fires.
 
 ## Lock ("stop palm")
 
@@ -112,8 +159,8 @@ This is the deck's adaptive mapping (slide 6), with the changes noted:
 
 | gesture | block | mob | food & hungry | inventory | water | nothing |
 |---|---|---|---|---|---|---|
-| fist | mine (hold) | attack | eat | pick up / put down | swim down | attack |
-| point | place | — | — | move cursor | — | place |
+| fist | mine (hold) | attack (repeat) | eat | pick up / put down | swim down | attack (repeat) |
+| point | place (repeat) | — | — | move cursor | — | place (repeat) |
 | open palm | jump | shield / back off | jump | close | swim up | jump |
 | camera-hand offset | look | look | look | move cursor | look | look |
 | swipe right / left | next / previous slot | same | same | shift-click / right click | same | same |

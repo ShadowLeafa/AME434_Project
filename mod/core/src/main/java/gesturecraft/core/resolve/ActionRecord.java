@@ -14,9 +14,11 @@ public record ActionRecord(Phase phase, Action action, Context context, String g
     public enum Phase {
         /** One-shot action fired. */
         TAP,
-        /** Held / continuous action began. */
+        /** Held / continuous / repeat action began (a repeat action also fires once here). */
         START,
-        /** Held / continuous action ended. */
+        /** A repeat action fired again because the gesture is still held. {@code detail} = count so far. */
+        REPEAT,
+        /** Held / continuous / repeat action ended. For a repeat, {@code detail} = times it fired. */
         END,
         TOGGLE_ON,
         TOGGLE_OFF,

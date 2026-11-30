@@ -36,6 +36,16 @@ final class ConfigFiles {
 
     RuleTable loadRules() {
         String json = readOrCreate(rulesPath(), RuleLoader.defaultJson());
+        if (RuleLoader.isUntouchedOldDefault(json)) {
+            // Never edited: give the player the new defaults (hold-to-repeat etc.) instead.
+            json = RuleLoader.defaultJson();
+            try {
+                Files.writeString(rulesPath(), json, StandardCharsets.UTF_8);
+                GestureCraftClient.LOG.info("Updated unedited {} to the new built-in defaults", rulesPath());
+            } catch (IOException e) {
+                GestureCraftClient.LOG.warn("Could not update {}: {}", rulesPath(), e.toString());
+            }
+        }
         RuleTable t = json == null ? RuleLoader.defaults() : RuleLoader.parse(json);
         for (String w : t.warnings()) {
             GestureCraftClient.LOG.warn("rules.json: {}", w);

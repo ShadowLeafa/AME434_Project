@@ -48,7 +48,18 @@
 
   "modes": {
     "mine": "hold",
-    "walk_forward": "toggle"
+    "walk_forward": "toggle",
+    "attack": "repeat",
+    "place": "repeat"
+  },
+
+  "repeat": {
+    "_help": "Repeat actions fire once, then again after delay_ms while the gesture is held, then every every_ms.",
+    "delay_ms": 600,
+    "every_ms": 250,
+    "per_action": {
+      "attack": { "delay_ms": 650, "every_ms": 650 }
+    }
   },
 
   "confirm_ms": {

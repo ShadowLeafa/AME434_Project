@@ -22,9 +22,10 @@ do right now" without being inside Minecraft.
 
 ```json
 {"type":"status","v":1,"enabled":true,"vision":true,
- "context":"looking_at_block","locked":null,"pending_confirm":null,"active":["mine"],
+ "context":"looking_at_block","locked":null,"pending_confirm":null,"pending_progress":null,"active":["mine"],
  "mapping":{"fist":"mine","point":"place","open_palm":"jump","swipe_right":"hotbar_next","swipe_left":"hotbar_prev"},
  "camera_hand":{"fist":"walk_forward","point":"open_inventory"},
+ "modes":{"mine":"hold","place":"repeat","jump":"tap","hotbar_next":"tap","hotbar_prev":"tap","walk_forward":"toggle","open_inventory":"tap"},
  "game":{"in_game":true,"screen":"none","target":"block","target_id":"minecraft:stone","entity":null,
          "held_item":"minecraft:iron_pickaxe","food_level":20,"in_water":false,"has_shield":false},
  "t":1764288000.512}
@@ -37,7 +38,9 @@ do right now" without being inside Minecraft.
 | `context` | context gestures currently follow (see RULES.md) |
 | `locked` | context locked with the stop palm, or null |
 | `pending_confirm` | action waiting for a confirm hold, or null |
-| `active` | held, continuous and toggled-on actions |
+| `pending_progress` | how far that confirm hold is, 0..1 (one decimal), or null |
+| `active` | held, repeating, continuous and toggled-on actions |
+| `modes` | how each mapped action follows its gesture: `tap`, `hold`, `toggle`, `repeat` or `continuous` |
 | `mapping` | what each gesture does in `context` right now |
 | `game.entity` | `hostile`, `passive`, `protected` or `other` when `target` is `entity` |
 
@@ -48,10 +51,16 @@ do right now" without being inside Minecraft.
  "gesture":"fist","hand":"right","latency_ms":41.7,"detail":null}
 ```
 
-`phase` is one of `tap`, `start`, `end`, `toggle_on`, `toggle_off`,
-`confirm_pending`, `confirm_cancelled`, `lock`, `unlock`, `release_all`,
-`blocked`. `detail` explains `release_all` ("screen opened", "vision
-disconnected"...), `blocked` and confirms.
+`phase` is one of `tap`, `start`, `repeat`, `end`, `toggle_on`,
+`toggle_off`, `confirm_pending`, `confirm_cancelled`, `lock`, `unlock`,
+`release_all`, `blocked`. `detail` explains `release_all` ("screen opened",
+"vision disconnected"...), `blocked` and confirms.
+
+A `repeat`-mode action (RULES.md, "Modes") sends `start` when it first fires,
+one `repeat` each time it fires again while the gesture is held (`detail` is
+the count so far, e.g. `"3"`) and `end` when the gesture ends (`detail` is the
+total, e.g. `"5x"`). `repeat` lines carry no `latency_ms` and are not new
+gestures, so testmode does not count them as presses or false activations.
 
 `latency_ms` is the time from the camera capturing the frame that triggered
 the action (the vision event's `t`) to the mod pressing the key. Both

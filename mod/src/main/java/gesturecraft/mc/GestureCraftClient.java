@@ -58,6 +58,8 @@ public final class GestureCraftClient implements ClientModInitializer {
     private long lastLookNanos;
     private long lastCursorNanos;
     private boolean pauseSettingApplied;
+    /** Vision connection state last tick, to tell the player when it changes. */
+    private boolean visionWasConnected;
 
     @Override
     public void onInitializeClient() {
@@ -130,6 +132,12 @@ public final class GestureCraftClient implements ClientModInitializer {
             seenDisconnects = vision.disconnects();
             resolver.visionLost();
         }
+        boolean connected = vision.connected();
+        if (connected != visionWasConnected) {
+            visionWasConnected = connected;
+            actionBar(client, connected ? "GestureCraft: vision connected"
+                    : "GestureCraft: vision disconnected, all gesture keys released");
+        }
         GameState state = GameStateReader.read(client);
         resolver.tick(state, now);
         for (VisionMessage m : vision.drain()) {
@@ -176,9 +184,23 @@ public final class GestureCraftClient implements ClientModInitializer {
         MinecraftClient c = MinecraftClient.getInstance();
         switch (r.phase()) {
             case CONFIRM_PENDING -> actionBar(c, "Keep holding to " + r.action().id().replace('_', ' '));
+            case TOGGLE_ON -> actionBar(c, GestureHud.pretty(r.action()) + " on: make the same gesture again to stop");
+            case TOGGLE_OFF -> actionBar(c, GestureHud.pretty(r.action()) + " off");
+            case END -> {
+                if (r.detail() != null && r.detail().startsWith("stopped")) {
+                    actionBar(c, GestureHud.pretty(r.action()) + " " + r.detail());
+                }
+            }
             case LOCK -> actionBar(c, "Locked: " + GestureHud.pretty(r.context()) + " (hold palm again to unlock)");
             case UNLOCK -> actionBar(c, "Context unlocked");
-            case RELEASE_ALL -> LOG.debug("Released all: {}", r.detail());
+            case RELEASE_ALL -> {
+                LOG.debug("Released all: {}", r.detail());
+                // Tell the player why their mining / walking just stopped, unless it was their own doing
+                // (opening a screen, F8) or the vision-connected message above already says so.
+                if (r.detail() != null && r.detail().startsWith("no vision frames")) {
+                    actionBar(c, "GestureCraft: hand tracking stalled, all gesture keys released");
+                }
+            }
             default -> {
             }
         }
