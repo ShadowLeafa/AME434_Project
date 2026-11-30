@@ -109,10 +109,42 @@ def _sample(hand, label: str, session: str, t: float) -> Sample:
     return Sample(label, hand.landmarks.tolist(), hand.handedness, session, round(t, 3))
 
 
-def _overlay(frame, res, extra: Optional[List[str]] = None) -> None:
+def _rest_guide(args, profile: Profile, pipe, settings: dict):
+    """Resting-position outlines for the preview, or None with --no-preview / --no-outline."""
+    if getattr(args, "no_preview", False) or getattr(args, "no_outline", False):
+        return None
+    from .rest import guide_for
+
+    try:
+        samples = load_samples(profile.samples_path) if profile.samples_path.exists() else []
+    except (OSError, ValueError):
+        samples = []
+    return guide_for(pipe, samples, settings, args.look_dead_zone, args.look_full_speed)
+
+
+def _recentre(pipe, res, profile: Profile, settings: dict) -> List[str]:
+    """Make every visible hand's current palm position its new resting spot, and save it."""
+    done = []
+    for side, r in res.hands.items():
+        if r.hand is None:
+            continue
+        palm = [round(float(v), 4) for v in r.hand.palm_center]
+        pipe.recentre(side, palm)
+        settings[f"neutral_palm_{side}"] = palm
+        if r.role != "camera":
+            settings["neutral_palm"] = palm
+        done.append(side)
+    if done:
+        profile.save_settings(settings)
+    return done
+
+
+def _overlay(frame, res, extra: Optional[List[str]] = None, guide=None) -> None:
     from .camera import put_text
     from .tracker import draw_hand
 
+    if guide is not None:
+        guide.draw(frame, res.hands)  # under the live hands, so they stay on top
     row = 0
     for side in ("left", "right"):
         r = res.hands.get(side)
@@ -390,8 +422,13 @@ def cmd_run(args) -> int:
         "max_hands": args.max_hands,
     }
     seq = 0
+    guide = _rest_guide(args, profile, pipe, settings)
+    note, note_until = "", 0.0
     with _tracker(args) as tracker, _source(args) as src, GestureServer(args.host, args.port, hello) as server:
         print(f"Streaming gestures on tcp://{args.host}:{server.port} (protocol v{PROTOCOL_VERSION}). Ctrl+C to stop.")
+        if guide is not None:
+            print("Preview: the faint outlines show where each hand rests (zero offset). "
+                  "Press C in the preview to make where your hands are now the new resting spot.")
         try:
             for frame, t in src:
                 t0 = time.perf_counter()
@@ -404,9 +441,19 @@ def cmd_run(args) -> int:
                 server.send(frame_message(res, seq, latency))
                 seq += 1
                 if not args.no_preview:
-                    _overlay(frame, res, [f"{latency:.0f} ms   clients: {server.client_count}"])
-                    if show(WINDOW, frame) in (27, ord("q")):
+                    lines = [f"{latency:.0f} ms   clients: {server.client_count}   C = re-centre"]
+                    if time.time() < note_until:
+                        lines.append(note)
+                    _overlay(frame, res, lines, guide)
+                    key = show(WINDOW, frame)
+                    if key in (27, ord("q")):
                         break
+                    if key in (ord("c"), ord("C")):
+                        done = _recentre(pipe, res, profile, settings)
+                        note = (f"New resting spot saved: {', '.join(done)} hand" if done
+                                else "No hand in view to re-centre")
+                        note_until = time.time() + 2.0
+                        print(note)
         except KeyboardInterrupt:
             pass
     return 0
@@ -547,6 +594,7 @@ def cmd_testmode(args) -> int:
     hello = {"profile": profile.name, "gestures": clf.labels, "non_action": [NONE_LABEL, NEUTRAL_LABEL],
              "swipe": not args.no_swipe, "roles": pipe.roles, "max_hands": args.max_hands}
     preview = not args.no_preview
+    guide = _rest_guide(args, profile, pipe, settings)
     processing: List[float] = []
     seq = 0
     last_phase = None
@@ -582,7 +630,7 @@ def cmd_testmode(args) -> int:
                              ("SPACE = start" if preview else "Starting...") + ("" if ready else "  (waiting for the game)")]
                     go = (not preview) and (ready or time.time() >= wait_until)
                     if preview:
-                        _overlay(frame, res, lines)
+                        _overlay(frame, res, lines, guide)
                         key = show(WINDOW, frame)
                         if key in (27, ord("q")):
                             break
@@ -609,7 +657,7 @@ def cmd_testmode(args) -> int:
                         print("  Idle part started.")
                     last_phase = tm.phase
                 if preview:
-                    _overlay(frame, res, lines + [game_line])
+                    _overlay(frame, res, lines + [game_line], guide)
                     if show(WINDOW, frame) in (27, ord("q")):
                         break
                 if tm.done:
@@ -752,6 +800,16 @@ def build_parser() -> argparse.ArgumentParser:
                             help="swap left/right if `check` shows them on the wrong hands")
             sp.add_argument("--camera-timeout", type=float, default=10.0,
                             help="seconds to wait for each camera backend to deliver a frame")
+        if pipeline:
+            from .rest import DEFAULT_DEAD_ZONE, DEFAULT_FULL_SPEED_AT
+
+            sp.add_argument("--no-outline", action="store_true",
+                            help="do not draw the resting-position hand outlines in the preview")
+            sp.add_argument("--look-dead-zone", type=float, default=DEFAULT_DEAD_ZONE,
+                            help="dead zone drawn around the camera hand's resting spot (drawing only; "
+                                 "the game uses look.dead_zone in its settings.json)")
+            sp.add_argument("--look-full-speed", type=float, default=DEFAULT_FULL_SPEED_AT,
+                            help="full-speed ring drawn around it (drawing only, like --look-dead-zone)")
         if pipeline:
             sp.add_argument("--min-frames", type=int, default=4, help="frames a gesture must hold to switch")
             sp.add_argument("--min-confidence", type=float, default=0.6)

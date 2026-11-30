@@ -31,6 +31,17 @@ final class ConfigFiles {
 
     Settings loadSettings() {
         String json = readOrCreate(settingsPath(), new Settings().toJson());
+        String upgraded = Settings.upgradeUntouchedLook(json);
+        if (upgraded != null) {
+            // Look settings never edited: give the player the new snappier look defaults instead.
+            json = upgraded;
+            try {
+                Files.writeString(settingsPath(), json, StandardCharsets.UTF_8);
+                GestureCraftClient.LOG.info("Updated unedited look settings in {} to the new defaults", settingsPath());
+            } catch (IOException e) {
+                GestureCraftClient.LOG.warn("Could not update {}: {}", settingsPath(), e.toString());
+            }
+        }
         return json == null ? new Settings() : Settings.parse(json);
     }
 

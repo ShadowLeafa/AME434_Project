@@ -64,6 +64,21 @@ mode. During `neutral` calibration, rest both hands where you will hold them;
 each hand's rest spot becomes its centre for look control. Run `check` first:
 it draws **L / R** on your hands. If they are backwards, add `--swap-hands`.
 
+**Resting-position outlines.** The `run` and `testmode` preview draws a
+faint outline of each hand in its calibrated resting pose and spot (from your
+own `neutral` samples), so you can always find "centre" again. The camera
+hand's outline has two rings: the small one is the look dead zone, the big
+one is full turning speed, and an arrow shows which way you are turning.
+An outline turns **green** when that hand is back at rest. If you sit
+differently or the view keeps drifting, hold your hands where they are
+comfortable and press **C** in the preview: that becomes the new resting
+spot and is saved to the profile. `--no-outline` hides the outlines. The
+rings use the mod's default dead zone; if you changed `look.dead_zone` or
+`look.full_speed_at` in the game's settings.json, pass the same values with
+`--look-dead-zone` / `--look-full-speed`. With `--no-preview` there is no
+window, so no outlines and no C key; the game's own look indicator (bottom
+right) still shows where the camera hand is.
+
 Always include `neutral` (a relaxed hand). It gives the classifier somewhere
 to put idle hands, which keeps false activations down.
 

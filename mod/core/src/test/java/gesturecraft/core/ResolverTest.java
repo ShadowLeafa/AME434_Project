@@ -1,5 +1,6 @@
 package gesturecraft.core;
 
+import gesturecraft.core.protocol.VisionMessage;
 import gesturecraft.core.resolve.ActionRecord;
 import gesturecraft.core.resolve.ActionRecord.Phase;
 import gesturecraft.core.resolve.Resolver;
@@ -368,6 +369,28 @@ class ResolverTest {
         r.onFrame(look("open_palm", 0.3, -0.1, null), now);
         assertFalse(r.lookInput(now).active());
         assertTrue(r.cursorInput(now).active(), "camera hand moves the cursor instead");
+    }
+
+    @Test
+    void lookInputPrefersTheNewestFrameFromTheNetworkThread() {
+        settle(BLOCK);
+        r.onFrame(look("open_palm", 0.3, -0.1, null), now);
+        // A newer frame arrived after the tick: look uses it right away.
+        VisionMessage.Frame newer = look("open_palm", -0.2, 0.05, null);
+        Resolver.Input in = r.lookInput(now + 20, newer, now + 15);
+        assertTrue(in.active() && in.seen());
+        assertEquals(-0.2, in.x(), 1e-9);
+        // The newest frame already shows a fist: frozen now, not on the next tick, but still seen.
+        in = r.lookInput(now + 20, look("fist", -0.2, 0.05, null), now + 15);
+        assertFalse(in.active());
+        assertTrue(in.seen(), "the indicator still shows where the hand is");
+        // Newest frame has no camera hand: stop at once.
+        assertFalse(r.lookInput(now + 20, frame("none", 0), now + 15).active());
+        // Stale newest frame and stale tick frame: nothing.
+        assertFalse(r.lookInput(now + 400, newer, now + 15).active());
+        // Paused or in a screen: nothing, whatever the frame says.
+        tick(INVENTORY);
+        assertFalse(r.lookInput(now, newer, now).active());
     }
 
     @Test

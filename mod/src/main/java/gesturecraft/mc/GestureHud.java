@@ -26,6 +26,14 @@ final class GestureHud {
     private String flash;
     private long flashUntil;
     private int warnings;
+    private boolean lookIndicator = true;
+    private double deadZone = 0.06;
+    private double fullSpeedAt = 0.40;
+    private boolean lookSeen;
+    private boolean lookActive;
+    private boolean lookTurning;
+    private double lookX;
+    private double lookY;
 
     GestureHud(boolean enabled) {
         this.enabled = enabled;
@@ -33,6 +41,21 @@ final class GestureHud {
 
     void setEnabled(boolean on) {
         enabled = on;
+    }
+
+    void setLookIndicator(boolean on, double deadZone, double fullSpeedAt) {
+        this.lookIndicator = on;
+        this.deadZone = deadZone;
+        this.fullSpeedAt = Math.max(fullSpeedAt, deadZone + 1e-3);
+    }
+
+    /** Camera hand state for the look indicator, set every rendered frame. */
+    void setLook(boolean seen, double x, double y, boolean active, boolean turning) {
+        lookSeen = seen;
+        lookX = x;
+        lookY = y;
+        lookActive = active;
+        lookTurning = turning;
     }
 
     void setWarnings(int n) {
@@ -59,15 +82,18 @@ final class GestureHud {
         }
     }
 
-    void render(DrawContext dc, Resolver r, boolean visionConnected) {
-        if (!enabled) {
-            return;
-        }
+    void render(DrawContext dc, Resolver r, boolean visionConnected, boolean cameraRole) {
         MinecraftClient c = MinecraftClient.getInstance();
         if (c.player == null) {
             return;
         }
         TextRenderer tr = c.textRenderer;
+        if (lookIndicator && cameraRole && visionConnected && r.enabled() && r.context().isGameplay()) {
+            renderLookPad(dc, tr);
+        }
+        if (!enabled) {
+            return;
+        }
         List<String> lines = new ArrayList<>();
         StringBuilder head = new StringBuilder("GestureCraft: ").append(pretty(r.context()));
         if (r.lockedContext() != null) {
@@ -113,6 +139,38 @@ final class GestureHud {
             y += lh;
             color = 0xFFD0D0D0;
         }
+    }
+
+    /**
+     * Bottom-right box: the centre is the camera hand's resting spot, the inner square is the dead
+     * zone and the edge is full speed. The dot is the hand: white = resting, green = turning,
+     * orange = looking frozen by a camera-hand gesture. Lets the player re-centre without looking
+     * away from the game.
+     */
+    private void renderLookPad(DrawContext dc, TextRenderer tr) {
+        int half = 18;
+        int cx = dc.getScaledWindowWidth() - half - 6;
+        int cy = dc.getScaledWindowHeight() - half - 6;
+        dc.fill(cx - half, cy - half, cx + half + 1, cy + half + 1, 0x90000000);
+        int dz = (int) Math.round(half * deadZone / fullSpeedAt);
+        dc.fill(cx - dz, cy - dz, cx + dz + 1, cy + dz + 1, 0x40FFFFFF);
+        dc.fill(cx, cy - half, cx + 1, cy + half + 1, 0x30FFFFFF);
+        dc.fill(cx - half, cy, cx + half + 1, cy + 1, 0x30FFFFFF);
+        String label;
+        if (!lookSeen) {
+            label = "no hand";
+        } else {
+            int px = cx + (int) Math.round(half * clamp(lookX / fullSpeedAt));
+            int py = cy + (int) Math.round(half * clamp(lookY / fullSpeedAt));
+            int color = !lookActive ? 0xFFFFAA00 : lookTurning ? 0xFF55FF55 : 0xFFFFFFFF;
+            dc.fill(px - 2, py - 2, px + 2, py + 2, color);
+            label = !lookActive ? "look frozen" : "look";
+        }
+        dc.drawTextWithShadow(tr, label, cx + half - tr.getWidth(label), cy - half - tr.fontHeight - 1, 0xFFD0D0D0);
+    }
+
+    private static double clamp(double v) {
+        return Math.max(-1, Math.min(1, v));
     }
 
     /** "fist: mine (hold)   point: place (repeat)": what each gesture does and how it follows the hand. */

@@ -33,6 +33,7 @@ public final class VisionClient implements AutoCloseable {
     private volatile boolean running;
     private volatile boolean connected;
     private volatile VisionMessage.Hello hello;
+    private volatile Latest latest;
     private volatile Socket socket;
     private Thread thread;
 
@@ -50,6 +51,18 @@ public final class VisionClient implements AutoCloseable {
         thread = new Thread(this::loop, "GestureCraft vision client");
         thread.setDaemon(true);
         thread.start();
+    }
+
+    /** The newest frame and when it arrived ({@link System#currentTimeMillis()}). */
+    public record Latest(VisionMessage.Frame frame, long receivedMs) {
+    }
+
+    /**
+     * The newest {@code frame} message, updated as soon as it is read (not at the next game tick),
+     * or {@code null} when not connected. Look control reads this every rendered frame.
+     */
+    public Latest latestFrame() {
+        return latest;
     }
 
     /** All messages received since the last call, in order. */
@@ -116,6 +129,9 @@ public final class VisionClient implements AutoCloseable {
                     if (m instanceof VisionMessage.Hello h) {
                         hello = h;
                     } else if (m != null) {
+                        if (m instanceof VisionMessage.Frame f) {
+                            latest = new Latest(f, System.currentTimeMillis());
+                        }
                         offer(m);
                     }
                 }
@@ -128,6 +144,7 @@ public final class VisionClient implements AutoCloseable {
                 if (connected) {
                     connected = false;
                     hello = null;
+                    latest = null;
                     disconnects.incrementAndGet();
                     if (running) {
                         log.accept("Vision connection closed; reconnecting");

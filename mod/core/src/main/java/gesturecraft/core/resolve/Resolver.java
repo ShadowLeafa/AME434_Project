@@ -70,6 +70,7 @@ public final class Resolver {
     private boolean hasLook;
     private double lookX;
     private double lookY;
+    private double lastFrameT = Double.NaN;
     private long lastFrameMs = Long.MIN_VALUE / 2;
 
     private record Active(String hand, String gesture, Action action, Mode mode, Context context, List<Key> keys) {
@@ -101,9 +102,19 @@ public final class Resolver {
         }
     }
 
-    /** Where the look or cursor input comes from this frame. */
-    public record Input(boolean active, double x, double y) {
-        static final Input NONE = new Input(false, 0, 0);
+    /**
+     * Where the look or cursor input comes from this frame.
+     *
+     * @param active drive the camera / cursor with {@code x, y}
+     * @param x      offset, +right
+     * @param y      offset, +down
+     * @param t      capture time of the vision frame it came from (Unix seconds), so filters can
+     *               step once per camera frame; {@code NaN} when unknown
+     * @param seen   the camera hand is in view, so {@code x, y} are valid even while looking is
+     *               frozen (for the in-game look indicator)
+     */
+    public record Input(boolean active, double x, double y, double t, boolean seen) {
+        static final Input NONE = new Input(false, 0, 0, Double.NaN, false);
     }
 
     public Resolver(RuleTable rules, ActionSink sink, ResolverListener listener) {
@@ -200,6 +211,7 @@ public final class Resolver {
         hasLook = f.hasLook();
         lookX = f.lookX();
         lookY = f.lookY();
+        lastFrameT = f.t();
         if (!enabled) {
             return;
         }
@@ -236,14 +248,47 @@ public final class Resolver {
     // ------------------------------------------------------------ outputs for the per-frame controllers
     /** Camera-hand offset to turn the view with, when there is a fresh one and no screen is open. */
     public Input lookInput(long nowMs) {
-        if (!enabled || !contexts.current().isGameplay() || !hasLook || nowMs - lastFrameMs > STALE_FRAME_MS) {
+        return lookInput(nowMs, null, 0);
+    }
+
+    /**
+     * Like {@link #lookInput(long)}, but reads the offset from {@code latest}, the newest frame the
+     * network thread has received (see {@code VisionClient.latestFrame()}), instead of the last frame
+     * handled on a game tick. Ticks run at 20 Hz while the camera runs at 30 Hz, so this takes up to
+     * 50 ms of lag and stair-stepping out of looking around. Falls back to the tick's frame when
+     * {@code latest} is null or stale.
+     *
+     * @param latestMs when {@code latest} arrived, same clock as {@code nowMs}
+     */
+    public Input lookInput(long nowMs, VisionMessage.Frame latest, long latestMs) {
+        if (!enabled || !contexts.current().isGameplay()) {
             return Input.NONE;
         }
-        HandState cam = cameraHand();
-        if (cam != null && lookFreeze.contains(cam.gesture())) {
+        boolean has;
+        double x;
+        double y;
+        double t;
+        HandState cam;
+        if (latest != null && nowMs - latestMs <= STALE_FRAME_MS) {
+            has = latest.hasLook();
+            x = latest.lookX();
+            y = latest.lookY();
+            t = latest.t();
+            cam = cameraHand(latest.hands());
+        } else if (nowMs - lastFrameMs <= STALE_FRAME_MS) {
+            has = hasLook;
+            x = lookX;
+            y = lookY;
+            t = lastFrameT;
+            cam = cameraHand(hands);
+        } else {
             return Input.NONE;
         }
-        return new Input(true, lookX, lookY);
+        if (!has) {
+            return Input.NONE;
+        }
+        boolean frozen = cam != null && lookFreeze.contains(cam.gesture());
+        return new Input(!frozen, x, y, t, true);
     }
 
     /** Offset to move the inventory cursor with: the camera hand, or a hand doing {@code move_cursor}. */
@@ -254,7 +299,7 @@ public final class Resolver {
         Input best = Input.NONE;
         double bestMag = -1;
         if (hasLook) {
-            best = new Input(true, lookX, lookY);
+            best = new Input(true, lookX, lookY, lastFrameT, true);
             bestMag = Math.hypot(lookX, lookY);
         }
         for (Active a : active.values()) {
@@ -263,7 +308,7 @@ public final class Resolver {
             }
             HandState h = hands.get(a.hand());
             if (h != null && h.hasOffset() && Math.hypot(h.offsetX(), h.offsetY()) > bestMag) {
-                best = new Input(true, h.offsetX(), h.offsetY());
+                best = new Input(true, h.offsetX(), h.offsetY(), lastFrameT, true);
                 bestMag = Math.hypot(h.offsetX(), h.offsetY());
             }
         }
@@ -567,7 +612,7 @@ public final class Resolver {
         }
     }
 
-    private HandState cameraHand() {
+    private static HandState cameraHand(Map<String, HandState> hands) {
         for (HandState h : hands.values()) {
             if (h.isCamera()) {
                 return h;

@@ -175,8 +175,9 @@ activations per minute (≤ 5). Results go to
 |---|---|
 | HUD says `[no vision]` | start `gesturecraft-vision run`; check nothing else uses port 4765 |
 | gestures recognized (`listen --events` shows them) but nothing happens | Minecraft window must be focused; check the HUD is not `[paused, F8]`; the gesture may be `none` in this context (HUD line 2) |
-| view drifts | recalibrate `neutral` with your hand where it rests, or raise `look.dead_zone` in `mod/run/config/gesturecraft/settings.json`, then F9 |
+| view drifts | the camera hand is off its resting spot: move it back into the outline in the vision preview (or the centre of the bottom-right box in game). To move the resting spot, press C in the preview with your hands where they rest. Or raise `look.dead_zone` in `mod/run/config/gesturecraft/settings.json`, then F9 |
 | view too fast / slow | `look.yaw_speed`, `look.pitch_speed`; or `look.mode: "snap"` |
+| view too jittery / too laggy | `look.beta` (lower = calmer, higher = snappier), `look.min_cutoff_hz` (lower = steadier when holding a turn) |
 | left / right hands swapped | `--swap-hands` on the vision commands |
 | `gradlew` says Java version is wrong | install JDK 21 and point `JAVA_HOME` at it |
 | camera hangs on Windows | see [vision/README.md](vision/README.md); DirectShow is tried first |

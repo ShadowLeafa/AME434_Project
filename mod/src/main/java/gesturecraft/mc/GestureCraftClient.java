@@ -6,6 +6,7 @@ import gesturecraft.core.look.LookController;
 import gesturecraft.core.net.StatusPublisher;
 import gesturecraft.core.net.StatusServer;
 import gesturecraft.core.net.VisionClient;
+import gesturecraft.core.protocol.Roles;
 import gesturecraft.core.protocol.VisionMessage;
 import gesturecraft.core.resolve.ActionRecord;
 import gesturecraft.core.resolve.Resolver;
@@ -100,7 +101,8 @@ public final class GestureCraftClient implements ClientModInitializer {
                 ScreenEvents.beforeRender(screen).register((s, dc, mx, my, delta) -> onScreenFrame());
             }
         });
-        HudRenderCallback.EVENT.register((dc, tickCounter) -> hud.render(dc, resolver, vision.connected()));
+        HudRenderCallback.EVENT.register((dc, tickCounter) -> hud.render(dc, resolver, vision.connected(),
+                hasCameraHand()));
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> shutdown());
         LOG.info("GestureCraft ready; waiting for vision on {}", vision.address());
     }
@@ -111,6 +113,7 @@ public final class GestureCraftClient implements ClientModInitializer {
         look = new LookController(settings.look);
         cursor = new CursorController(settings.cursor);
         hud.setEnabled(settings.hud.enabled);
+        hud.setLookIndicator(settings.hud.look_indicator, settings.look.dead_zone, settings.look.full_speed_at);
     }
 
     // ------------------------------------------------------------ every tick
@@ -157,10 +160,17 @@ public final class GestureCraftClient implements ClientModInitializer {
         lastLookNanos = t;
         if (c.player == null || c.currentScreen != null) {
             look.update(false, 0, 0, dt);
+            hud.setLook(false, 0, 0, false, false);
             return;
         }
-        Resolver.Input in = resolver.lookInput(System.currentTimeMillis());
-        double[] d = look.update(in.active(), in.x(), in.y(), dt);
+        // Read the newest camera frame straight from the network thread, not the one the last
+        // 20 Hz game tick handled: looking around reacts up to 50 ms sooner and moves without steps.
+        VisionClient.Latest latest = vision.latestFrame();
+        Resolver.Input in = latest == null
+                ? resolver.lookInput(System.currentTimeMillis())
+                : resolver.lookInput(System.currentTimeMillis(), latest.frame(), latest.receivedMs());
+        double[] d = look.update(in.active(), in.x(), in.y(), in.t(), dt);
+        hud.setLook(in.seen(), in.x(), in.y(), in.active(), look.turning());
         if (d[0] != 0 || d[1] != 0) {
             c.player.changeLookDirection(d[0] / DEGREES_PER_MOUSE_UNIT, d[1] / DEGREES_PER_MOUSE_UNIT);
         }
@@ -173,6 +183,12 @@ public final class GestureCraftClient implements ClientModInitializer {
         Resolver.Input in = resolver.cursorInput(System.currentTimeMillis());
         double[] d = cursor.update(in.active(), in.x(), in.y(), dt);
         actions.moveCursor(d[0], d[1]);
+    }
+
+    /** Whether the vision process gave one hand the camera (look) role. */
+    private boolean hasCameraHand() {
+        VisionMessage.Hello h = vision.hello();
+        return h != null && h.roles() != null && h.roles().containsValue(Roles.CAMERA);
     }
 
     // ------------------------------------------------------------ events

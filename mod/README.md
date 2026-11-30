@@ -52,6 +52,8 @@ Every push also builds the jar on GitHub (Actions → CI → artifact
 ## In game
 
 - Top left: current context, what each gesture does now, and the last action.
+- Bottom right: the look indicator, where the camera hand is compared with
+  its resting spot (see `hud.look_indicator` below).
 - **F8** pauses / resumes gesture control (releases everything).
 - **F9** reloads `rules.json` and `settings.json`.
 - Both keys can be rebound in Options → Controls → GestureCraft.
@@ -75,13 +77,28 @@ Written on first start to `.minecraft/config/gesturecraft/`
 | key | default | |
 |---|---|---|
 | `mode` | `smooth` | `snap` turns `snap_angle` degrees per flick, for unsteady hands |
-| `dead_zone` | 0.08 | offsets below this are ignored |
-| `full_speed_at` | 0.45 | offset that gives full speed |
-| `curve` | 1.6 | 1 = linear, higher = finer control near the centre |
-| `yaw_speed`, `pitch_speed` | 160, 110 | degrees per second at full speed |
+| `dead_zone` | 0.06 | offsets below this are ignored |
+| `full_speed_at` | 0.40 | offset that gives full speed |
+| `curve` | 1.4 | 1 = linear, higher = finer control near the centre |
+| `yaw_speed`, `pitch_speed` | 200, 140 | degrees per second at full speed |
 | `invert_y` | false | |
-| `smoothing_ms` | 60 | low-pass filter on the hand position |
+| `filter` | `one_euro` | how the hand position is smoothed: `one_euro` (steady when still, little lag when moving), `exponential` (fixed `smoothing_ms` lag) or `none` |
+| `min_cutoff_hz` | 1.0 | One Euro: smoothing while the hand is still; lower = steadier, laggier |
+| `beta` | 4.0 | One Euro: how fast smoothing drops away when the hand moves; higher = snappier, twitchier |
+| `smoothing_ms` | 60 | only with `filter: "exponential"` |
+| `instant_stop` | true | stop turning as soon as the hand is back in the dead zone |
 | `freeze_gestures` | fist, point | camera-hand gestures that pause looking |
+
+Looking around reads the newest camera frame on every rendered frame instead
+of waiting for the next game tick (20 per second), which takes up to 50 ms
+of lag out. An untouched `look` section from an older version is replaced
+with these defaults on start; an edited one is left alone.
+
+`settings.json` → `hud.look_indicator` (default true): a small box in the
+bottom right while playing. Its centre is the camera hand's resting spot,
+the inner square the dead zone, the edge full speed. The dot is your camera
+hand: white = at rest, green = turning, orange = looking frozen by a
+camera-hand fist or point.
 
 ## Safety rules
 
