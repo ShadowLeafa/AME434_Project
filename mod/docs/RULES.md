@@ -153,6 +153,12 @@ HUD shows `[locked]` and gestures keep that meaning ("I'm mining, even if a
 mob walks by"). Hold it again to unlock. Inventory screens still work while
 locked. `"gesture": "none"` turns the lock off.
 
+The hold only counts when the gesture is not already doing a held action.
+In water the open palm is *swim up*, facing a mob it is *shield*, and those
+are held for as long as you need, so holding the palm there never locks or
+unlocks. Lock from a context where the palm is a tap (jump), such as
+`looking_at_block` or `default`.
+
 ## Default mapping
 
 This is the deck's adaptive mapping (slide 6), with the changes noted:
