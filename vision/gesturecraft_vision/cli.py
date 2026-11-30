@@ -30,6 +30,7 @@ import numpy as np
 
 from .classifier import NEUTRAL_LABEL, NONE_LABEL, GestureClassifier
 from .dataset import Profile, Sample, append_samples, load_samples, to_xy
+from .camera import CORNERS
 from .server import DEFAULT_HOST, DEFAULT_PORT, PROTOCOL_VERSION
 
 DEFAULT_GESTURES = ["fist", "point", "open_palm", NEUTRAL_LABEL]
@@ -68,9 +69,60 @@ def _tracker(args):
     return tracker
 
 
+def _preview_prefs_path(args) -> Path:
+    """Preview size / corner, shared by all profiles on this computer."""
+    return _profile(args).dir.parent / "preview.json"
+
+
+def _load_preview_prefs(args) -> dict:
+    try:
+        return json.loads(_preview_prefs_path(args).read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_preview_prefs(args, **changes) -> None:
+    prefs = _load_preview_prefs(args)
+    prefs.update(changes)
+    path = _preview_prefs_path(args)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(prefs, indent=2))
+
+
+def _configure_preview(args) -> None:
+    """Preview window size and corner: flags win, else the last ones used (saved in preview.json)."""
+    from .camera import clamp_scale, configure_preview
+
+    if getattr(args, "no_preview", True):
+        return
+    prefs = _load_preview_prefs(args)
+    given = {}
+    if getattr(args, "preview_scale", None) is not None:
+        given["scale"] = clamp_scale(args.preview_scale)
+    if getattr(args, "preview_corner", None) is not None:
+        given["corner"] = None if args.preview_corner == "none" else args.preview_corner
+    if given:
+        try:
+            _save_preview_prefs(args, **given)
+        except OSError:
+            pass
+    prefs.update(given)
+    try:
+        scale = clamp_scale(float(prefs.get("scale", 1.0)))
+    except (TypeError, ValueError):
+        scale = 1.0
+    corner = prefs.get("corner")
+
+    def remember(new_scale):  # + / - or dragging the window edge
+        _save_preview_prefs(args, scale=new_scale)
+
+    configure_preview(scale, corner if corner in CORNERS else None, remember)
+
+
 def _source(args):
     from .camera import FrameSource, parse_source
 
+    _configure_preview(args)
     return FrameSource(parse_source(str(args.camera)), mirror=not args.no_mirror, timeout=args.camera_timeout)
 
 
@@ -169,12 +221,11 @@ def _overlay(frame, res, extra: Optional[List[str]] = None, guide=None) -> None:
 
 def _label_hand(frame, hand, text: str) -> None:
     """Big L / R letter at the wrist, so the user can confirm left/right."""
-    import cv2
+    from .camera import put_label
 
     h, w = frame.shape[:2]
     x, y = int(hand.landmarks[0, 0] * w), int(hand.landmarks[0, 1] * h)
-    cv2.putText(frame, text, (x - 12, y + 40), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (0, 0, 0), 6, cv2.LINE_AA)
-    cv2.putText(frame, text, (x - 12, y + 40), cv2.FONT_HERSHEY_SIMPLEX, 1.2, YELLOW, 2, cv2.LINE_AA)
+    put_label(frame, text, (x - 12, y + 40), YELLOW, 1.2)
 
 
 # -------------------------------------------------------------------- commands
@@ -789,6 +840,12 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--camera", default="0", help="camera index or video file")
             sp.add_argument("--no-mirror", action="store_true", help="do not flip the image horizontally")
             sp.add_argument("--no-preview", action="store_true", help="no OpenCV window")
+            sp.add_argument("--preview-scale", type=float, metavar="SCALE",
+                            help="preview window size as a fraction of 640x480, e.g. 0.5 (0.25-2). "
+                                 "Also + / - in the preview, or drag its edge. Remembered for next time")
+            sp.add_argument("--preview-corner", choices=[*CORNERS, "none"],
+                            help="put the preview in this corner of the screen ('none' = let Windows "
+                                 "place it). Remembered for next time")
             sp.add_argument("--model", help="path to hand_landmarker.task (downloaded if omitted)")
             sp.add_argument("--min-detection", type=float, default=0.5)
             sp.add_argument("--max-hands", type=int, default=2, choices=[1, 2],

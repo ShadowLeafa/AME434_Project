@@ -102,6 +102,12 @@ cd vision
 gesturecraft-vision run --no-preview      # or leave the preview on, on a second monitor
 ```
 
+To keep the preview on the same screen as the game, shrink it into a corner (remembered for next time; + / - or dragging its edge also resizes it):
+
+```bash
+python -m gesturecraft_vision run --preview-scale 0.5 --preview-corner top-right
+```
+
 In Minecraft, the top-left HUD shows the current context and what each
 gesture does right now, e.g.
 
